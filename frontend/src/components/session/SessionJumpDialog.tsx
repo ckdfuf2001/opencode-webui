@@ -467,7 +467,9 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                                   key={row.messageId}
                                   row={row}
                                   checked={selectedIds.has(row.messageId)}
+                                  created={row.ts}
                                   onCheck={() => toggleSelect(row.messageId)}
+                                  onMove={() => onJump(row.messageId)}
                                 />
                               ))
                             : <div className="px-2 py-1 text-xs text-muted-foreground">{loading ? '전체 불러오는 중…' : 'AI 답변이 없습니다'}</div>
@@ -475,7 +477,9 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                           <MessageBlock
                             row={lastReply}
                             checked={selectedIds.has(lastReply.messageId)}
+                            created={lastReply.ts}
                             onCheck={() => toggleSelect(lastReply.messageId)}
+                            onMove={() => onJump(lastReply.messageId)}
                           />
                         ) : (
                           <div className="px-2 py-1 text-xs text-muted-foreground">{loading ? '전체 불러오는 중…' : 'AI 답변이 없습니다'}</div>
@@ -506,6 +510,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                     lastId={last?.messageId}
                     selectedIds={selectedIds}
                     onCheckMessage={(id) => toggleSelect(id)}
+                    onMoveMessage={(id) => onJump(id)}
                     detailOpen={detailTurnKey === g.key}
                     detailLoading={detailLoadingKey === g.key}
                     detailRows={detailCache.current.get(g.key) ?? null}
@@ -623,7 +628,7 @@ function Row({ isUser, meta, extra, checked, active = false, testId, turnKey, on
   )
 }
 
-function MessageBlock({ row, checked, onCheck }: { row: MessageExpandRow; checked: boolean; onCheck: () => void }) {
+function MessageBlock({ row, checked, created, onCheck, onMove }: { row: MessageExpandRow; checked: boolean; created?: number; onCheck: () => void; onMove?: () => void }) {
   const isUser = row.role === 'user'
   const card = (
     <div className="rounded-md bg-muted/40 px-3 py-2">
@@ -639,8 +644,19 @@ function MessageBlock({ row, checked, onCheck }: { row: MessageExpandRow; checke
         <span className={cx(isUser ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground')}>
           {isUser ? '사용자' : 'AI'}
         </span>
+        {created ? <span className="text-muted-foreground">{formatChatTime(created)}</span> : null}
+        <span className="flex-1" />
+        {onMove && (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); onMove() }}
+            className="shrink-0 rounded border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+          >
+            이동
+          </button>
+        )}
       </div>
-      <div className="h-24 overflow-y-auto whitespace-pre-wrap break-words pr-1 text-sm leading-relaxed">
+      <div className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words pr-1 text-sm leading-relaxed">
         {row.text || <span className="text-muted-foreground">{EMPTY_TEXT}</span>}
       </div>
     </div>
@@ -648,7 +664,7 @@ function MessageBlock({ row, checked, onCheck }: { row: MessageExpandRow; checke
   return card
 }
 
-function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, lastId, selectedIds, onCheckMessage, detailOpen, detailLoading, detailRows, checked, rangeStart, onCheck, onToggleExpand, onToggleDetail, onJump }: {
+function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, lastId, selectedIds, onCheckMessage, onMoveMessage, detailOpen, detailLoading, detailRows, checked, rangeStart, onCheck, onToggleExpand, onToggleDetail, onJump }: {
   turnKey: string
   userText: string
   created: number
@@ -658,6 +674,7 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, las
   lastId?: string
   selectedIds: Set<string>
   onCheckMessage: (id: string) => void
+  onMoveMessage: (id: string) => void
   detailOpen: boolean
   detailLoading: boolean
   detailRows: MessageExpandRow[] | null
@@ -706,8 +723,19 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, las
                 />
               )}
               AI · 마지막 답변
+              {created ? <span className="text-muted-foreground">{formatChatTime(created)}</span> : null}
+              <span className="flex-1" />
+              {lastId && (
+                <button
+                  type="button"
+                  onClick={(e) => { e.stopPropagation(); onMoveMessage(lastId) }}
+                  className="shrink-0 rounded border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  이동
+                </button>
+              )}
             </div>
-            <div className="h-24 overflow-y-auto whitespace-pre-wrap break-words pr-1 text-sm leading-relaxed">
+            <div className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words pr-1 text-sm leading-relaxed">
               {lastText || <span className="text-muted-foreground">아직 답변이 없습니다</span>}
             </div>
           </div>
@@ -730,7 +758,9 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, las
               key={row.messageId}
               row={row}
               checked={selectedIds.has(row.messageId)}
+              created={row.ts}
               onCheck={() => onCheckMessage(row.messageId)}
+              onMove={() => onMoveMessage(row.messageId)}
             />
           ))}
         </div>
