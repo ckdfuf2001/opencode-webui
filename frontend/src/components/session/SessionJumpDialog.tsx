@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import type { MessageListItem } from '@/hooks/useOpenCode'
 import { searchMessages, reindexMessages, expandMessage, type MessageSearchHit, type MessageExpandRow } from '@/api/search'
 import { toggleTurn } from '@/lib/turnSelection'
-import { groupSearchHits, groupTurnItems } from '@opencode-webui/shared/lib/searchTurns'
+import { groupSearchHits, groupTurnItems, sliceTurnRows } from '@opencode-webui/shared/lib/searchTurns'
 import { SelectedExportButtons } from '@/components/session/SelectedExportButtons'
 import { formatChatTime } from '@/lib/chatTime'
 
@@ -131,17 +131,25 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
   const [rangeStart, setRangeStart] = useState<string | null>(null)
   // F1-2: 3단계 펼침 상태 (턴 키 기준). 상세 내용은 턴 단위로 불러와 캐시한다.
   const [expandedTurnKey, setExpandedTurnKey] = useState<string | null>(null)
-  const [expandedEntryKey, setExpandedEntryKey] = useState<string | null>(null)
+  const [expandedEntryKeys, setExpandedEntryKeys] = useState<Set<string>>(new Set())
+  const [entryLoadingIds, setEntryLoadingIds] = useState<Set<string>>(new Set())
+  const [entryAllIds, setEntryAllIds] = useState<Set<string>>(new Set())
   const [detailTurnKey, setDetailTurnKey] = useState<string | null>(null)
   const [detailLoadingKey, setDetailLoadingKey] = useState<string | null>(null)
   const detailCache = useRef(new Map<string, MessageExpandRow[]>())
+  const entryTurnCache = useRef(new Map<string, MessageExpandRow[]>())
+  const entryLoadingRef = useRef(new Set<string>())
   useEffect(() => {
     setSelectedIds(new Set())
     setRangeMode(false)
     setRangeStart(null)
     setExpandedTurnKey(null)
-    setExpandedEntryKey(null)
+    setExpandedEntryKeys(new Set())
+    setEntryLoadingIds(new Set())
+    setEntryAllIds(new Set())
     setDetailTurnKey(null)
+    entryTurnCache.current.clear()
+    entryLoadingRef.current.clear()
   }, [sessionId])
 
   const visibleIds = useMemo(() => {
@@ -309,6 +317,27 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
     }
   }
 
+  const loadEntryTurn = (messageId: string): void => {
+    if (entryTurnCache.current.has(messageId) || entryLoadingRef.current.has(messageId)) return
+    entryLoadingRef.current.add(messageId)
+    setEntryLoadingIds((prev) => new Set(prev).add(messageId))
+    void expandMessage(messageId, 20)
+      .then((d) => {
+        entryTurnCache.current.set(messageId, sliceTurnRows(d.rows, messageId))
+      })
+      .catch(() => {
+        entryTurnCache.current.set(messageId, [])
+      })
+      .finally(() => {
+        entryLoadingRef.current.delete(messageId)
+        setEntryLoadingIds((prev) => {
+          const next = new Set(prev)
+          next.delete(messageId)
+          return next
+        })
+      })
+  }
+
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose() }}>
       <DialogContent
@@ -381,48 +410,83 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                     />
                   )
                 }
+                const userId = g.user.id
                 const all = [g.user, ...g.replies]
                 const allChecked = all.length > 0 && all.every((m) => selectedIds.has(m.id))
-                const expanded = expandedEntryKey === g.key
+                const expanded = expandedEntryKeys.has(g.key)
+                const rows = entryTurnCache.current.get(userId) ?? null
+                const loading = entryLoadingIds.has(userId)
+                const fullUserText = rows?.find((r) => r.messageId === userId)?.text || g.user.preview
+                const lastReply = rows ? [...rows].reverse().find((r) => r.role !== 'user') ?? null : null
+                const allOpen = entryAllIds.has(userId)
                 return (
                   <div key={g.key} data-testid="jump-entry-turn" data-turn-key={g.key}>
                     <JumpRow
                       no={g.user.index + 1}
                       role="user"
-                      preview={g.user.preview}
+                      preview={fullUserText}
+                      full={expanded}
                       created={g.user.created}
                       checked={allChecked}
-                      rangeStart={rangeMode && rangeStart === g.user.id}
+                      rangeStart={rangeMode && rangeStart === userId}
                       onCheck={() => toggleEntryTurn(g.key)}
                       onJump={() => {
-                        if (rangeMode) handleRowClick(g.user!.id)
-                        else setExpandedEntryKey((prev) => (prev === g.key ? null : g.key))
+                        if (rangeMode) {
+                          handleRowClick(userId)
+                          return
+                        }
+                        setExpandedEntryKeys((prev) => {
+                          const next = new Set(prev)
+                          if (next.has(g.key)) next.delete(g.key)
+                          else next.add(g.key)
+                          return next
+                        })
+                        if (!expanded) loadEntryTurn(userId)
                       }}
                     />
                     {expanded && (
-                      <div className="ml-6 border-l border-input pl-2 mt-1" data-testid="jump-entry-replies">
-                        {g.replies.length > 0 ? g.replies.map((m, idx) => (
-                          <JumpRow
-                            key={m.id}
-                            no={m.index + 1}
-                            role={m.role}
-                            preview={m.preview}
-                            created={m.created}
-                            checked={selectedIds.has(m.id)}
-                            rangeStart={rangeMode && rangeStart === m.id}
-                            nested
-                            last={idx === g.replies.length - 1}
-                            onCheck={() => toggleSelect(m.id)}
-                            onJump={() => handleRowClick(m.id)}
-                          />
-                        )) : (
-                          <div className="text-[11px] text-muted-foreground px-2 py-1">아직 응답 없음</div>
+                      <div className="ml-6 border-l border-input pl-2 mt-1 space-y-1" data-testid="jump-entry-replies">
+                        <button
+                          type="button"
+                          data-testid="jump-entry-load-all"
+                          onClick={() => setEntryAllIds((prev) => {
+                            const next = new Set(prev)
+                            if (next.has(userId)) next.delete(userId)
+                            else next.add(userId)
+                            return next
+                          })}
+                          className="block text-[11px] px-2 py-0.5 rounded hover:bg-accent text-muted-foreground"
+                        >
+                          ㄴ load all...{rows ? ` (${rows.length})` : ''}
+                        </button>
+                        <div className="px-2 text-[11px] text-muted-foreground" data-testid="jump-entry-last">
+                          ㄴ 마지막 답변 전체
+                          {loading ? (
+                            <div className="mt-0.5">불러오는 중…</div>
+                          ) : lastReply ? (
+                            <div className="mt-0.5 text-xs text-foreground whitespace-pre-wrap break-words">{lastReply.text || '(empty)'}</div>
+                          ) : (
+                            <div className="mt-0.5">아직 응답 없음</div>
+                          )}
+                        </div>
+                        {allOpen && rows && (
+                          <div className="ml-3 border-l border-input pl-2 space-y-1" data-testid="jump-entry-all">
+                            {rows.map((row, ri) => (
+                              <div key={row.messageId} className="text-xs">
+                                <div className="flex gap-1 text-[10px] text-muted-foreground mb-0.5">
+                                  <span>{ri === rows.length - 1 ? '└' : '├'} {row.role === 'user' ? 'You' : 'Asst'}</span>
+                                  <span>#{row.turnIndex ?? ''}</span>
+                                </div>
+                                <div className="whitespace-pre-wrap break-words">{row.text || '(empty)'}</div>
+                              </div>
+                            ))}
+                          </div>
                         )}
                         <div className="px-2 py-1">
                           <button
                             type="button"
                             data-testid="jump-entry-move"
-                            onClick={() => onJump(g.user!.id)}
+                            onClick={() => onJump(userId)}
                             className="text-[11px] px-2 py-0.5 rounded border border-input hover:bg-accent text-muted-foreground"
                           >
                             이동
@@ -562,7 +626,7 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
   )
 }
 
-function JumpRow({ no, role, preview, created, checked, rangeStart, nested = false, last = false, onCheck, onJump }: {
+function JumpRow({ no, role, preview, created, checked, rangeStart, nested = false, last = false, full = false, onCheck, onJump }: {
   no: number
   role: string
   preview: string
@@ -571,6 +635,7 @@ function JumpRow({ no, role, preview, created, checked, rangeStart, nested = fal
   rangeStart: boolean
   nested?: boolean
   last?: boolean
+  full?: boolean
   onCheck: () => void
   onJump: () => void
 }) {
@@ -591,7 +656,7 @@ function JumpRow({ no, role, preview, created, checked, rangeStart, nested = fal
       <span className={`text-[10px] font-medium w-14 shrink-0 ${role === 'user' ? 'text-blue-500' : 'text-muted-foreground'}`}>
         {nested ? (last ? '└ Asst' : '├ Asst') : role === 'user' ? 'You' : 'Asst'}
       </span>
-      <span className="text-xs truncate flex-1">{preview}</span>
+      <span className={`text-xs flex-1 ${full ? 'whitespace-pre-wrap break-words' : 'truncate'}`}>{preview}</span>
       {created ? (
         <span className="text-[10px] text-muted-foreground shrink-0">
           {formatChatTime(created)}

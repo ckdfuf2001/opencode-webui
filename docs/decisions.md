@@ -1210,3 +1210,21 @@
   `test/lib/search-turns.test.ts` 2건 실패(7 passed, 2 failed).
 - 검증: 해당 테스트 9건 green, frontend tsc clean, eslint 0 problems,
   encoding strict clean.
+
+## D85 Go to message 사용자 질문 펼침 상세 (2026-11-30)
+- 배경: D84는 preview만 보여줘서 질문/답변이 잘렸고 한 번에 한 행만 열렸다.
+  사용자가 요청한 형태는 `사용자 질문 전체 → ㄴ load all... → ㄴ 마지막 답변 전체`이며
+  여러 행을 동시에 열 수 있어야 한다.
+- 결정(1): D84 결정(2)의 "펼침 시 로드 없음"을 대체한다. 사용자 질문 클릭 시
+  `/messages/expand`를 **그 턴당 1회만** 호출하고 `entryTurnCache`에 캐시한다.
+  캐시가 있으면 재클릭·재개방에 재요청하지 않는다 (로딩 중 ref 가드 포함).
+- 결정(2): 공용 `sliceTurnRows(rows, userMessageId)`로 사용자 메시지부터 다음
+  사용자 전까지 자른다. 루트에는 질문 전체, 자식에는 `load all...` 토글과
+  마지막 assistant 응답 전체를 보여준다. `load all...`은 추가 fetch 없이
+  캐시된 턴 전체를 `├ / └`로 펼친다.
+- 결정(3): 펼침 상태를 단일 키에서 `Set`으로 바꿔 여러 사용자 턴을 동시에 열 수
+  있게 한다. 범위 선택 모드의 클릭 동작과 `이동` 버튼은 유지한다.
+- red 원문: `TypeError: (0 , sliceTurnRows) is not a function` —
+  `test/lib/search-turns.test.ts` 2건 실패(9 passed, 2 failed).
+- 검증: 해당 테스트 11건 green, frontend tsc clean, eslint 0 problems,
+  encoding strict clean.
