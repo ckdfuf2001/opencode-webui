@@ -1392,3 +1392,10 @@
   `test/lib/search-turns.test.ts` 3건 실패(11 passed, 3 failed).
 - 검증: 해당 테스트 14건 green, frontend tsc clean, eslint 0 problems,
   encoding strict clean.
+
+## D101 사용자 행 순번 표시 (2026-11-30)
+- 결정(1): 전체 목록은 `entryItems`에서, 검색 결과는 사용자 히트를 가진 턴에서
+  사용자 메시지 순번을 매겨 `사용자 #N` 형태로 헤더에 표시한다. AI 행은 `AI`로 유지한다.
+- 결정(2): `응답에서 일치`처럼 사용자 히트가 없는 검색 턴은 순번을 붙이지 않는다.
+  순번은 화면 표시용이며 선택·이동·범위 선택 동작에는 영향을 주지 않는다.
+- 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
