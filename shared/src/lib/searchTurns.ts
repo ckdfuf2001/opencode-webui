@@ -41,25 +41,31 @@ export interface ExportTurnRow {
   text: string
 }
 
-export interface ExportTurnGroup {
+export interface TurnItemGroup<T> {
   key: string
-  user: ExportTurnRow | null
-  replies: ExportTurnRow[]
+  user: T | null
+  replies: T[]
 }
 
-export function groupExportTurns(rows: ExportTurnRow[]): ExportTurnGroup[] {
-  const groups: ExportTurnGroup[] = []
-  let cur: ExportTurnGroup | null = null
-  for (const row of rows) {
-    if (row.role === 'user' || cur == null) {
-      cur = { key: row.id, user: row.role === 'user' ? row : null, replies: [] }
+export function groupTurnItems<T extends { id: string; role?: string }>(items: T[]): TurnItemGroup<T>[] {
+  const groups: TurnItemGroup<T>[] = []
+  let cur: TurnItemGroup<T> | null = null
+  for (const item of items) {
+    if (item.role === 'user' || cur == null) {
+      cur = { key: item.id, user: item.role === 'user' ? item : null, replies: [] }
       groups.push(cur)
-      if (row.role !== 'user') cur.replies.push(row)
+      if (item.role !== 'user') cur.replies.push(item)
     } else {
-      cur.replies.push(row)
+      cur.replies.push(item)
     }
   }
   return groups
+}
+
+export type ExportTurnGroup = TurnItemGroup<ExportTurnRow>
+
+export function groupExportTurns(rows: ExportTurnRow[]): ExportTurnGroup[] {
+  return groupTurnItems(rows)
 }
 
 export function buildTurnTreeText(groups: ExportTurnGroup[]): string[] {

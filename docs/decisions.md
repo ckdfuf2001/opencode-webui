@@ -1191,3 +1191,22 @@
   `test/lib/search-turns.test.ts` 3건 실패(5 passed, 3 failed).
 - 검증: 해당 테스트 7건 green, frontend tsc clean, eslint 신규 0
   (기존 Search.tsx any/empty-block 등은 유지), encoding strict clean.
+
+## D84 Go to message 전체 목록도 턴 트리로 (2026-11-30)
+- 배경: 사용자가 지목한 것은 전역 `/search`가 아니라 채팅의
+  `Search / Go to message` 다이얼로그였다. D82의 검색 결과만 트리이고,
+  검색어가 없는 전체 목록은 여전히 메시지가 전부 평면으로 나왔다.
+- 결정(1): 검색어 없는 목록도 사용자 메시지를 루트로, 같은 턴의 assistant를
+  `├ / └` 자식 행으로 표시한다. 사용자 행 클릭은 펼침/접기로 바꾸고,
+  실제 이동은 펼친 영역의 `이동` 버튼이 담당한다. 범위 선택 모드에서는
+  기존처럼 클릭이 범위 지점이 된다.
+- 결정(2): 추가 네트워크 로드는 하지 않는다. 이미 받아둔 `/list`의 role·preview만
+  사용하고, 펼침 시 `/messages/expand`를 호출하지 않는다. 검색어 입력 시의
+  3단계 로딩(D82)은 그대로 유지한다.
+- 결정(3): 공용 `groupTurnItems`를 `shared/src/lib/searchTurns.ts`에 추가해
+  전체 목록과 출력 트리가 같은 경계 규칙을 쓰게 한다. `groupExportTurns`는
+  이 함수를 감싸도록 정리했다.
+- red 원문: `TypeError: (0 , groupTurnItems) is not a function` —
+  `test/lib/search-turns.test.ts` 2건 실패(7 passed, 2 failed).
+- 검증: 해당 테스트 9건 green, frontend tsc clean, eslint 0 problems,
+  encoding strict clean.
