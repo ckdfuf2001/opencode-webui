@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
+import { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query'
 import {
@@ -1375,11 +1375,11 @@ function RecallPanel({ repoId, sessionId, onUseInChat }: { repoId?: number; sess
 export function CommandsPanel({ open, onClose, opcodeUrl, sessionID, directory, repoId, global = sessionID === '', onExecuteCommand, onScrollToMessage, onUseInChat }: CommandsPanelProps) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  // ???경???덉뵬??띿쓺 "??湲?筌ㅼ뮇??: 疫꿸퀗而???????곷섧?紐꾨퓠???⑥쥙???? ??낅뮉??
-  // from/to 沃섎챷???????뺤쒔揶쎛 ?遺욧퍕 ??뽰젎 疫꿸퀣? 筌ㅼ뮄??364??깆뱽 ?④쑴沅???嚥?  // ??륁뵠筌왖????살삋 ??곷선??猷?????쎈뻬??筌?獄쏅쉼?앮에?獄쎛??산돌筌왖 ??낅뮉??
+  // 전역 패널은 모든 실행을, 세션/레포 패널은 해당 범위의 실행만 보여준다.
+  // from/to 필터는 runs 목록 쪽에서 처리하므로 여기서는 범위만 좁힌다.
   const { data: serverRunItems = [] } = useCommandRunView('all', undefined, undefined, undefined, undefined, open)
 
-  // ??彛?? useCommandRunView??refetchInterval(?醫롫섧?????????뺣뼄.
+  // 실행 목록의 주기 갱신은 useCommandRunView의 refetchInterval이 담당한다.
   const deleteRun = useDeleteCommandRun()
   const setRunMessage = useSetCommandRunMessage()
   const { commands, loading, error, refresh } = useCommands(opcodeUrl ?? null, directory, sessionID)
@@ -1459,13 +1459,23 @@ export function CommandsPanel({ open, onClose, opcodeUrl, sessionID, directory, 
     const cfg = configData?.content as Record<string, unknown> | undefined
 
     if (type === 'mcp') {
-      const m = ((cfg?.mcp as Record<string, unknown> | undefined) ?? {})[item.id ?? item.name] as Record<string, unknown> | undefined
+      const serverId = item.id ?? item.name
+      let liveMcp: Record<string, unknown> | undefined
+      try {
+        const live = await createOpenCodeClient(opcodeUrl ?? '', directory).getConfig()
+        liveMcp = ((live?.mcp as Record<string, unknown> | undefined) ?? {})[serverId] as Record<string, unknown> | undefined
+      } catch {
+        /* opencode config 조회 실패 시 기본 config로 폴백 */
+      }
+      const globalMcp = ((cfg?.mcp as Record<string, unknown> | undefined) ?? {})[serverId] as Record<string, unknown> | undefined
+      const m = liveMcp ?? globalMcp
+      const scope: RegistryScope = globalMcp ? 'global' : liveMcp ? 'project' : (item.scope === 'global' ? 'global' : 'project')
       return {
         createType: 'mcp',
         entry: {
           kind: 'mcp',
           type: 'mcp',
-          scope: 'global',
+          scope,
           name: item.id ?? item.name,
           description: '',
           mcpType: m?.type === 'local' ? 'local' : 'remote',
@@ -1715,7 +1725,7 @@ export function CommandsPanel({ open, onClose, opcodeUrl, sessionID, directory, 
     queryFn: () => registryApi.list('agent', directory),
   })
 
-  // Explorer ??곸뒠 野꺜??깆뒠: ?源낆쨯 ???뵬 癰귣챶揆(name -> content)
+  // Explorer 탭별 레지스트리 목록: 이름으로 본문을 찾기 위한 캐시 (name -> content)
   const { data: registryCommands = [] } = useQuery({
     queryKey: ['registry-list', 'command', directory],
     queryFn: () => registryApi.list('command', directory),
@@ -1793,7 +1803,7 @@ export function CommandsPanel({ open, onClose, opcodeUrl, sessionID, directory, 
     })
   }, [config, mcpLiveStatus])
 
-  // ??륁뵠筌왖 ?뚢뫂???쎈뱜 ?袁り숲: ?紐꾨???= ?????紐꾨? ??딅７ ??= ??????딅７, 域???= ?袁⑷퍥.
+  // 세션/레포 범위 필터: 세션이 지정되면 세션 기준, 없으면 레포 기준, 둘 다 없으면 전체.
   const scopedItems = useMemo(() => {
     const items = serverRunItems as CommandRunViewItem[]
     if (sessionID) return items.filter((i) => i.sessionId === sessionID)
@@ -1801,8 +1811,8 @@ export function CommandsPanel({ open, onClose, opcodeUrl, sessionID, directory, 
     return items
   }, [serverRunItems, sessionID, repoId])
 
-  // ?紐꾨?????? ??덉뵬??燁삳?諭?Steps/Response/?怨밴묶)???????遺얇늺?癒?퐣??域밸챶?곫묾??袁る퉸
-  // ?遺얇늺??癰귣똻????紐꾨??쇱벥 筌롫뗄?놅쭪?????륁춿??뺣뼄.
+  // 세션별 펼침 상태(Steps/Response/탭)는 유지하면서, 대상 세션 목록은 현재 범위에서 만든다.
+  // 범위가 바뀌면 이전 세션의 상태가 남아 있어도 표시에는 영향을 주지 않는다.
   const sessionTargets = useMemo(() => {
     const map = new Map<string, { sessionId: string; directory?: string }>()
     for (const item of scopedItems) {
@@ -1821,7 +1831,7 @@ export function CommandsPanel({ open, onClose, opcodeUrl, sessionID, directory, 
       },
       enabled: open && !!opcodeUrl && !!sessionId,
       staleTime: 30_000,
-      // 鈺곕똻???? ??낅뮉 ?紐꾨??紐? 疫꿸퀡以????? 500 ??쎈쇁 ??곸뵠 鈺곌퀣???椰꾨?瑗????
+      // 세션 메시지 조회 실패는 조용히 무시한다 (500 등으로 반복 재시도하지 않음).
       retry: false,
     })),
   })
@@ -1887,7 +1897,7 @@ export function CommandsPanel({ open, onClose, opcodeUrl, sessionID, directory, 
       .map((run) => {
         const mq = getMessageQuery(run.sessionID, run.sessionMeta?.directory || run.directory)
         const msgs = Array.isArray(mq?.data) ? (mq.data as MessageWithParts[]) : undefined
-        // 鈺곌퀬????쎈솭(??????紐꾨?????'嚥≪뮆諭??袁⑥┷(??揶?'嚥??띯몿?????쎈돗???얜똾釉?獄쎻뫗?
+        // 메시지 로딩 실패(error)도 로드 완료로 본다 — 무한 로딩 방지.
         const messagesLoaded = Array.isArray(msgs) || mq?.status === 'error'
         const meta = commands.find((c) => c.name === run.name)
         const segmented = segmentRun(msgs ?? [], run, meta?.oneshot)
@@ -1899,8 +1909,8 @@ export function CommandsPanel({ open, onClose, opcodeUrl, sessionID, directory, 
           sessionID: run.sessionID,
           messageID: run.messageID ?? segmented.triggerMessageID ?? undefined,
           messagesLoaded,
-          // ?怨밴묶????μ뵬 筌욊쑴??? ???뵬 疫꿸퀡以?run.status). 筌롫뗄?놅쭪? ?브쑴苑띶첎誘?
-          // 筌욊쑵六?餓?'started')?????벥 live ?癒?젟(running/error)??곗쨮筌??????뺣뼄.
+          // 시작 상태는 세그먼트 상태를 우선한다. 백엔드 started는 live(running/error)와 어긋날 수 있다.
+          // 실패/성공은 run.status를 그대로 사용한다.
           status: run.status === 'started'
             ? ((segmented.status as CommandRunStatus) ?? 'running')
             : run.status === 'failed'
@@ -1914,8 +1924,8 @@ export function CommandsPanel({ open, onClose, opcodeUrl, sessionID, directory, 
   }, [runList, getMessageQuery, commands])
 
   const segmentById = useMemo(() => new Map(segments.map((s) => [s.id, s])), [segments])
-
-  // 野꺜??? 筌뤴뫖以?燁삳?諭??筌뤴뫀諭???곸뒠(筌뤿굝議딆쮯?紐꾩쁽夷?紐꾨∽쭗?믩８???梨몄쮯?怨밴묶夷??쎈?쮯?臾먮뼗 癰귣챶揆)?????怨몄몵嚥???뺣뼄.
+  // 검색어가 있으면 실행 이름/프롬프트/세그먼트 본문을 모두 훑어 필터링한다.
+  // 실행 타입/상태/프롬프트/세그먼트 본문까지 검색어로 필터링한다.
   const filteredRunList = useMemo(() => {
     if (!historyQuery.trim()) return runList
     const q = historyQuery.trim().toLowerCase()

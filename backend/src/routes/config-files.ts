@@ -9,6 +9,7 @@ import { SettingsService } from '../services/settings'
 import { patchOpenCodeConfig } from '../services/proxy'
 import { mergeDefaultMcpEntries } from '../services/default-mcp'
 import { queueConfigWrite, applyGlobalPermissionRules, writeFileAtomic } from '../services/permission-config'
+import { opencodeServerManager } from '../services/opencode-single-server'
 
 const CONFIG_NAMES = ['AGENTS.md', 'opencode.json'] as const
 type ConfigName = typeof CONFIG_NAMES[number]
@@ -121,6 +122,13 @@ export function createConfigFileRoutes(db: Database) {
       const target = resolveConfigFile(validated.scope, validated.name, validated.directory)
       await writeFileContent(target, validated.content)
       logger.info(`Wrote config file ${validated.scope}/${validated.name} -> ${target}`)
+      if (validated.scope === 'project' && validated.name === 'opencode.json' && validated.directory) {
+        try {
+          await opencodeServerManager.reloadAndVerify(validated.directory)
+        } catch (error) {
+          logger.warn('Failed to reload OpenCode after project opencode.json write:', error)
+        }
+      }
       return c.json({ success: true, path: target })
     } catch (error) {
       logger.error('Failed to write config file:', error)

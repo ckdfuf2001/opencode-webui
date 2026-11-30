@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { registryApi, type RegistryType, type RegistryScope, type RegistryAgentMode } from '@/api/registry'
 import { settingsApi } from '@/api/settings'
+import { configFilesApi } from '@/api/config-files'
 import { createOpenCodeClient } from '@/api/opencode'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
@@ -175,10 +176,10 @@ export function CreateCommandDialog({ open, onOpenChange, onCreated, availableSk
         setMcpEnvironment(source.mcpEnvironment ?? [])
         setMcpTimeout(source.mcpTimeout ?? '')
         setMcpEnabled(source.mcpEnabled ?? true)
-        setScope('global')
+        setScope(source.scope ?? 'project')
       }
     } else {
-      setScope(initialType === 'mcp' ? 'global' : 'project')
+      setScope('project')
     }
   }, [open, editing, cloning, initialType])
 
@@ -235,7 +236,7 @@ export function CreateCommandDialog({ open, onOpenChange, onCreated, availableSk
 
   const switchType = (next: DialogType) => {
     setType(next)
-    setScope(next === 'mcp' ? 'global' : 'project')
+    setScope('project')
   }
 
   const resolveContent = (): string => {
@@ -261,12 +262,36 @@ export function CreateCommandDialog({ open, onOpenChange, onCreated, availableSk
     }
     setSaving(true)
     try {
-      const config = await settingsApi.getDefaultOpenCodeConfig()
-      if (!config) {
-        showToast.error('No OpenCode configuration to update. Create one first.')
-        return
+      let content: Record<string, unknown>
+      let currentMcp: Record<string, unknown>
+      let globalConfigName = ''
+      if (scope === 'project') {
+        if (!directory) {
+          showToast.error('프로젝트 범위 MCP에는 레포 디렉터리가 필요합니다.')
+          return
+        }
+        const files = await configFilesApi.list(directory)
+        const file = files.find((f) => f.scope === 'project' && f.name === 'opencode.json')
+        content = {}
+        if (file?.exists && file.content) {
+          try {
+            content = JSON.parse(file.content) as Record<string, unknown>
+          } catch {
+            showToast.error('프로젝트 opencode.json을 파싱할 수 없습니다.')
+            return
+          }
+        }
+        currentMcp = (content.mcp as Record<string, unknown> | undefined) ?? {}
+      } else {
+        const config = await settingsApi.getDefaultOpenCodeConfig()
+        if (!config) {
+          showToast.error('No OpenCode configuration to update. Create one first.')
+          return
+        }
+        content = { ...(config.content as Record<string, unknown>) }
+        currentMcp = (content.mcp as Record<string, unknown> | undefined) ?? {}
+        globalConfigName = config.name
       }
-      const currentMcp = (config.content?.mcp as Record<string, unknown> | undefined) ?? {}
       if (editing?.kind === 'mcp' && editing.name !== serverId) {
         delete currentMcp[editing.name]
       }
@@ -293,10 +318,14 @@ export function CreateCommandDialog({ open, onOpenChange, onCreated, availableSk
       if (mcpTimeout && parseInt(mcpTimeout)) mcpEntry.timeout = parseInt(mcpTimeout)
 
       const updatedConfig = {
-        ...config.content,
+        ...content,
         mcp: { ...currentMcp, [serverId]: mcpEntry },
       }
-      await settingsApi.updateOpenCodeConfig(config.name, { content: updatedConfig })
+      if (scope === 'project') {
+        await configFilesApi.write('project', 'opencode.json', JSON.stringify(updatedConfig, null, 2), directory)
+      } else {
+        await settingsApi.updateOpenCodeConfig(globalConfigName, { content: updatedConfig })
+      }
       try {
         const client = createOpenCodeClient(opcodeUrl ?? '', directory)
         await client.addMcp(serverId, mcpEntry)
@@ -454,9 +483,8 @@ export function CreateCommandDialog({ open, onOpenChange, onCreated, availableSk
             ))}
             <div className="w-px h-5 bg-border mx-1" />
             {SCOPE_OPTIONS.map((opt) => {
-              const isMcp = type === 'mcp'
-              const lockScope = editing?.kind === 'mcp'
-              const disabled = (isMcp && opt.value !== 'global') || (!!editing && lockScope && opt.value !== 'global')
+              const originalScope = editing?.scope ?? scope
+              const disabled = !!editing && opt.value !== originalScope
               return (
                 <Button
                   key={opt.value}
