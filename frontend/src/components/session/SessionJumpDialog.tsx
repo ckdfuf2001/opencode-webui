@@ -457,7 +457,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
 
                     {expanded && (
                       <div
-                        className="ml-4 mt-2 max-h-72 space-y-2 overflow-y-auto border-l-2 border-border pl-4 pr-1"
+                        className="ml-4 mt-2 space-y-2 border-l-2 border-border pl-4"
                         data-testid={allOpen ? 'jump-entry-all' : 'jump-entry-last'}
                       >
                         {allOpen ? (
@@ -640,7 +640,7 @@ function MessageBlock({ row, checked, onCheck }: { row: MessageExpandRow; checke
           {isUser ? '사용자' : 'AI'}
         </span>
       </div>
-      <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+      <div className="h-24 overflow-y-auto whitespace-pre-wrap break-words pr-1 text-sm leading-relaxed">
         {row.text || <span className="text-muted-foreground">{EMPTY_TEXT}</span>}
       </div>
     </div>
@@ -707,7 +707,7 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, las
               )}
               AI · 마지막 답변
             </div>
-            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+            <div className="h-24 overflow-y-auto whitespace-pre-wrap break-words pr-1 text-sm leading-relaxed">
               {lastText || <span className="text-muted-foreground">아직 답변이 없습니다</span>}
             </div>
           </div>
@@ -724,7 +724,7 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, las
       )}
 
       {expanded && detailOpen && (
-        <div className="ml-4 mt-2 max-h-64 space-y-2 overflow-y-auto border-l-2 border-border pl-4 pr-1" data-testid="jump-turn-detail">
+        <div className="ml-4 mt-2 space-y-2 border-l-2 border-border pl-4" data-testid="jump-turn-detail">
           {(detailRows ?? []).filter((row) => row.role !== 'user').map((row) => (
             <MessageBlock
               key={row.messageId}

@@ -1342,3 +1342,11 @@
 - 결정(3): 답변 카드마다 체크박스를 유지해 출력 선택이 가능하다. 로딩 중에는
   같은 자리에 `전체 불러오는 중…`을 표시한다.
 - 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
+
+## D95 답변 카드별 개별 스크롤 (2026-11-30)
+- 결정(1): 여러 답변을 감싼 컨테이너 하나에 스크롤을 두면 어느 답변이 잘렸는지
+  구분이 어려웠다. 컨테이너의 `max-h-*/overflow-y-auto`를 제거하고, 각 답변
+  본문에 `h-24 overflow-y-auto`를 둬서 카드마다 고정 높이와 자체 스크롤을 갖게 한다.
+- 결정(2): 검색 모드의 `AI · 마지막 답변` 카드도 같은 높이/스크롤을 적용한다.
+  전체 불러오기와 상세 목록의 세로선·체크박스·선택 동작은 그대로 유지한다.
+- 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
