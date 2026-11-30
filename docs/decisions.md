@@ -1271,3 +1271,22 @@
 - 결정(3): 헤더/요약 본문 2줄 구조(D87)와 `load all` 본문 교체(D88)는 그대로 유지한다.
 - 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
   UI 레이아웃만 바뀌어 신규 단위 테스트는 없음.
+
+## D90 Go to message 표현 계층 단일화 (2026-11-30)
+- 결정(1): `TurnRow`와 `JumpRow`가 각각 구현하던 행 셸을 공통 `JumpRowShell`로
+  합쳤다. 상태·쿼리·핸들러(`toggleTurn`, `loadTurnDetail`, `loadEntryTurn`,
+  캐시/removeQueries)는 건드리지 않고 마크업과 클래스만 바꿨다.
+- 결정(2): 헤더는 체크박스·역할 배지·메타·`이동` 버튼만 두고, 본문은 `text-sm`
+  한 단계로 통일했다. `#번호`와 `text-[10px]/[11px]` 혼합, `text-blue-500` 같은
+  고정색을 제거하고 디자인 토큰(`primary`, `muted`, `accent`, `border`)만 쓴다.
+  죽은 `nested`/`last` prop도 제거했다.
+- 결정(3): 트리는 문자 기호(`├`, `└`) 대신 `ml-5 border-l border-border pl-4`
+  하나로 통일했다. 행 전체를 `role=button`, `tabIndex=0`, Enter/Space 처리로
+  키보드에서 열 수 있게 하고, 체크박스·`이동`·상세 버튼은 전파를 막는다.
+- 결정(4): 툴바는 검색창 전체 폭 → 상태/액션 한 줄로 정리했고, 선택이 없으면
+  `선택 해제`/선택 출력을 숨긴다. 안내 문구는 범위 선택 버튼의 title로 옮겼다.
+  로딩은 작은 스피너 + 한국어 문구로, `(empty)`는 `(빈 메시지)`로 통일했다.
+- 결정(5): 기존 e2e가 쓰는 `jump-turn-row`, `jump-turn-last`,
+  `jump-turn-detail-btn`, `jump-row-move`, `응답에서 일치`, `이동`은 유지했다.
+- 검증: frontend tsc clean, eslint 0 problems, encoding strict clean,
+  playwright `--list` 492건 파싱 확인(실제 e2e 미실행).
