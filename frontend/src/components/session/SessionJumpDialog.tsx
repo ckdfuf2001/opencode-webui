@@ -434,7 +434,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                       <p className={expanded ? 'max-h-24 overflow-y-auto whitespace-pre-wrap break-words' : 'line-clamp-2 break-words'}>
                         {fullUserText || EMPTY_TEXT}
                       </p>
-                      {expanded && (
+                      {expanded && (loading || replies.length > 1) && (
                         <button
                           type="button"
                           data-testid="jump-entry-load-all"
