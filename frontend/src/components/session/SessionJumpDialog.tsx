@@ -158,6 +158,21 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
     () => (needle.length === 0 ? [] : groupSearchHits(searchItems)),
     [needle, searchItems],
   )
+  const entryUserNumbers = useMemo(() => {
+    const map = new Map<string, number>()
+    let n = 0
+    for (const m of entryItems) if (m.role === 'user') map.set(m.id, ++n)
+    return map
+  }, [entryItems])
+  const searchTurnNumbers = useMemo(() => {
+    const map = new Map<string, number>()
+    let n = 0
+    for (const g of turnGroups) {
+      const hits = g.hitIndexes.map((i) => searchItems[i]).filter((h): h is MessageSearchHit => !!h)
+      if (hits.some((h) => h.role === 'user')) map.set(g.key, ++n)
+    }
+    return map
+  }, [turnGroups, searchItems])
   const turnKeys = useMemo(() => turnGroups.map((g) => g.key), [turnGroups])
   const turnOf = (key: string): MessageSearchHit[] => {
     const g = turnGroups.find((x) => x.key === key)
@@ -415,6 +430,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                   <div key={g.key} data-testid="jump-entry-turn" data-turn-key={g.key} className="rounded-md border border-border/60 p-1">
                     <Row
                       isUser
+                      userNo={entryUserNumbers.get(userId)}
                       meta={formatChatTime(g.user.created)}
                       checked={allChecked}
                       active={rangeMode && rangeStart === userId}
@@ -507,6 +523,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                   <TurnRow
                     key={g.key}
                     turnKey={g.key}
+                    userNo={searchTurnNumbers.get(g.key)}
                     userText={tu?.text ?? first.snippet}
                     created={first.ts}
                     respOnly={respOnly}
@@ -572,6 +589,7 @@ function ToolbarButton({ active = false, className, ...props }: ButtonHTMLAttrib
 
 interface RowProps {
   isUser: boolean
+  userNo?: number
   meta?: string
   extra?: ReactNode
   checked: boolean
@@ -584,7 +602,7 @@ interface RowProps {
   children: ReactNode
 }
 
-function Row({ isUser, meta, extra, checked, active = false, testId, turnKey, onCheck, onOpen, onMove, children }: RowProps) {
+function Row({ isUser, userNo, meta, extra, checked, active = false, testId, turnKey, onCheck, onOpen, onMove, children }: RowProps) {
   return (
     <div
       role="button"
@@ -615,7 +633,7 @@ function Row({ isUser, meta, extra, checked, active = false, testId, turnKey, on
           className="h-3.5 w-3.5 shrink-0 accent-primary"
         />
         <span className={cx('shrink-0', isUser ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground')}>
-          {isUser ? '사용자' : 'AI'}
+          {isUser ? (userNo ? `사용자 #${userNo}` : '사용자') : 'AI'}
         </span>
         {extra}
         {meta && <span className="shrink-0 text-muted-foreground">{meta}</span>}
@@ -683,8 +701,9 @@ function MessageBlock({ row, checked, created, onCheck, onMove, onOpen }: { row:
   return card
 }
 
-function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, lastId, selectedIds, onCheckMessage, onMoveMessage, onOpenMessage, detailOpen, detailLoading, detailRows, checked, rangeStart, onCheck, onToggleExpand, onToggleDetail, onJump }: {
+function TurnRow({ turnKey, userNo, userText, created, respOnly, expanded, lastText, lastId, selectedIds, onCheckMessage, onMoveMessage, onOpenMessage, detailOpen, detailLoading, detailRows, checked, rangeStart, onCheck, onToggleExpand, onToggleDetail, onJump }: {
   turnKey: string
+  userNo?: number
   userText: string
   created: number
   respOnly: boolean
@@ -709,6 +728,7 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, las
     <div className="rounded-md border border-border/60 p-1">
       <Row
         isUser
+        userNo={userNo}
         testId="jump-turn-row"
         turnKey={turnKey}
         meta={created ? formatChatTime(created) : undefined}
