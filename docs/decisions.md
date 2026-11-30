@@ -1361,3 +1361,13 @@
   블록에서 계속 사용하므로 삭제하지 않는다. PDF용 `<script>` 닫는 태그는 문자열
   분리로 표현해 eslint 경고도 제거했다.
 - 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
+
+## D97 AI 답변 카드 메타/이동 추가와 높이 가변화 (2026-11-30)
+- 결정(1): `MessageBlock`에 `created`/`onMove`를 추가해 AI 답변마다 시간과
+  `이동` 버튼을 표시한다. 전체 불러오기·상세의 각 답변은 `row.ts`와
+  `onJump(row.messageId)`를 그대로 사용한다.
+- 결정(2): 검색 모드의 `AI · 마지막 답변`도 같은 헤더 구성을 따르고, 턴의
+  `created`와 `turnLast.messageId`로 시간·이동을 채운다.
+- 결정(3): D95의 `h-24` 고정 높이를 `max-h-24`로 바꿔 짧은 답변은 짧게 보이고,
+  긴 답변만 카드 안에서 스크롤된다.
+- 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
