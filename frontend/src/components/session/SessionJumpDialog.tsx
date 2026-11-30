@@ -405,6 +405,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                 const loading = entryLoadingIds.has(userId)
                 const fullUserText = rows?.find((r) => r.messageId === userId)?.text || g.user.preview
                 const replies = rows?.filter((r) => r.role !== 'user') ?? []
+                const lastReply = replies.length > 0 ? replies[replies.length - 1]! : null
                 const allOpen = entryAllIds.has(userId)
 
                 return (
@@ -454,18 +455,31 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                       )}
                     </Row>
 
-                    {expanded && allOpen && (
-                      <div className="ml-4 mt-2 max-h-72 space-y-2 overflow-y-auto border-l-2 border-border pl-4 pr-1" data-testid="jump-entry-all">
-                        {replies.length > 0
-                          ? replies.map((row) => (
-                              <MessageBlock
-                                key={row.messageId}
-                                row={row}
-                                checked={selectedIds.has(row.messageId)}
-                                onCheck={() => toggleSelect(row.messageId)}
-                              />
-                            ))
-                          : <div className="px-2 py-1 text-xs text-muted-foreground">{loading ? '전체 불러오는 중…' : 'AI 답변이 없습니다'}</div>}
+                    {expanded && (
+                      <div
+                        className="ml-4 mt-2 max-h-72 space-y-2 overflow-y-auto border-l-2 border-border pl-4 pr-1"
+                        data-testid={allOpen ? 'jump-entry-all' : 'jump-entry-last'}
+                      >
+                        {allOpen ? (
+                          replies.length > 0
+                            ? replies.map((row) => (
+                                <MessageBlock
+                                  key={row.messageId}
+                                  row={row}
+                                  checked={selectedIds.has(row.messageId)}
+                                  onCheck={() => toggleSelect(row.messageId)}
+                                />
+                              ))
+                            : <div className="px-2 py-1 text-xs text-muted-foreground">{loading ? '전체 불러오는 중…' : 'AI 답변이 없습니다'}</div>
+                        ) : lastReply ? (
+                          <MessageBlock
+                            row={lastReply}
+                            checked={selectedIds.has(lastReply.messageId)}
+                            onCheck={() => toggleSelect(lastReply.messageId)}
+                          />
+                        ) : (
+                          <div className="px-2 py-1 text-xs text-muted-foreground">{loading ? '전체 불러오는 중…' : 'AI 답변이 없습니다'}</div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -631,7 +645,7 @@ function MessageBlock({ row, checked, onCheck }: { row: MessageExpandRow; checke
       </div>
     </div>
   )
-  return isUser ? card : <div className="ml-4 border-l-2 border-border pl-4">{card}</div>
+  return card
 }
 
 function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, lastId, selectedIds, onCheckMessage, detailOpen, detailLoading, detailRows, checked, rangeStart, onCheck, onToggleExpand, onToggleDetail, onJump }: {
