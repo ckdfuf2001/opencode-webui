@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { groupSearchHits, isResponseHit } from '@opencode-webui/shared/lib/searchTurns'
+import { buildTurnTreeText, groupExportTurns, groupSearchHits, isResponseHit } from '@opencode-webui/shared/lib/searchTurns'
 
 /**
  * F1-2: 검색 결과 턴 그룹화 (user → 다음 user, 세션별) + "응답에서 일치" 판정.
@@ -43,5 +43,39 @@ describe('isResponseHit', () => {
     expect(isResponseHit({ sessionId: 's', messageId: 'a', role: 'assistant' })).toBe(true)
     expect(isResponseHit({ sessionId: 's', messageId: 'u', role: 'user' })).toBe(false)
     expect(isResponseHit({ sessionId: 's', messageId: 'x' })).toBe(false)
+  })
+})
+
+describe('export turn tree', () => {
+  it('사용자 메시지 아래 assistant 응답을 트리로 묶는다', () => {
+    const groups = groupExportTurns([
+      { id: 'u1', role: 'user', text: '질문' },
+      { id: 'a1', role: 'assistant', text: '답변 1' },
+      { id: 'a2', role: 'assistant', text: '답변 2' },
+      { id: 'u2', role: 'user', text: '다음 질문' },
+      { id: 'a3', role: 'assistant', text: '다음 답변' },
+    ])
+    expect(groups.map((g) => g.replies.length)).toEqual([2, 1])
+    expect(buildTurnTreeText(groups)).toEqual([
+      'You: 질문',
+      '  ├ Assistant: 답변 1',
+      '  └ Assistant: 답변 2',
+      'You: 다음 질문',
+      '  └ Assistant: 다음 답변',
+    ])
+  })
+  it('사용자 없이 시작하는 메시지는 최상위로 유지한다', () => {
+    const lines = buildTurnTreeText(groupExportTurns([
+      { id: 'a0', role: 'assistant', text: '첫 줄' },
+      { id: 'u1', role: 'user', text: '질문' },
+    ]))
+    expect(lines).toEqual(['Assistant: 첫 줄', 'You: 질문'])
+  })
+  it('여러 줄 응답은 들여쓰기를 유지한다', () => {
+    const lines = buildTurnTreeText(groupExportTurns([
+      { id: 'u1', role: 'user', text: '질문' },
+      { id: 'a1', role: 'assistant', text: '한 줄\n두 줄' },
+    ]))
+    expect(lines).toEqual(['You: 질문', '  └ Assistant: 한 줄', '               두 줄'])
   })
 })
