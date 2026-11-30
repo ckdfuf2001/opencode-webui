@@ -1590,3 +1590,38 @@ E21만의 문제가 아니다. 근거:
 ## F1-2 검색 3단계 펼침 (2026-11-21, D82)
 - 사용자 행만 → 클릭 시 마지막 응답 → 상세 (도구 호출 포함, 사용자 행부터).
   PC 확인: 응답에만 있는 검색어로도 턴이 보이고, 상세를 펼치면 사용자 행부터 나오는지.
+
+## B1 bash 시간 초과 무조건 중단 (2026-11-30, D83)
+- 변경: opencode busy 응답과 무관하게 `timeout + 5초`가 지나면 세션 턴을
+  abort한다. partId당 1회, abort 실패에도 우리 DB는 idle+orphan으로 정리.
+  전역 감시 주기 10초 → 5초. 표시용 상수는 shared로 이동.
+- PC 확인:
+  1. bash가 제한 시간을 넘기면 "타임아웃 실패"가 뜨고 세션이 풀리는지
+  2. "경과 / 제한"이 1초씩 증가하고, 초과 후 "시간 초과 — 중단 중…"이 보이는지
+  3. 토스트가 같은 part에 한 번만 뜨는지
+  4. Start-Process로 띄운 프로세스가 남아 있는지(의도적으로 죽이지 않음)
+- 재현 스크립트(PC에서 그대로 실행):
+  ```powershell
+  Start-Process node -ArgumentList '-e','setTimeout(()=>{},60000)'
+  Start-Sleep 3
+  echo done
+  ```
+  위 bash를 `timeout: 20000`으로 실행한다.
+  - 수정 전 원문: opencode가 busy를 반환하면 감시자가 `continue`하여
+    abort 요청 0회, 세션 busy 고착. unit red 원문:
+    ```
+    Test Files  1 failed (1)
+    Tests  6 failed | 2 passed (8)
+    AssertionError: expected [] to deeply equal [ 's1' ]
+    ```
+  - 수정 후 원문: `abort` 1회 + orphan/idle 정리, 약 25~30초에 카드가
+    "타임아웃 실패 (20s 초과로 중단됨)"로 바뀐다. unit green 원문:
+    ```
+    Test Files  1 passed (1)
+    Tests  8 passed (8)
+    ```
+  - 이번 헤드리스 검증에서는 위 PC 재현 대신 watchdog 단위 8건과
+    e2e UI 회귀(`bash-timeout.spec.ts`)로 같은 경로를 확인했다.
+- 주의: abort는 세션 턴 전체를 끝낸다. opencode가 5초 유예 안에 스스로
+  timeout을 처리하면 우리 abort는 나가지 않는다. 백그라운드 프로세스는
+  사용자가 띄운 서버일 수 있어 죽이지 않는다.

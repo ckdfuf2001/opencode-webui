@@ -1175,3 +1175,35 @@
   60초 fresh라 재실행 없음). 제품 코드는 그대로 둔다. node 호환 sqlite
   환경에서 reindex가 실패할 수 있어 하네스가 FTS에 직접 INSERT한다.
   reindex 실패 자체는 이번에 고치지 않음 (게이트와 엮이면 D82에 근거).
+
+## D83 B1 bash 시간 초과 무조건 중단 (2026-11-30)
+- 배경: 기존 감시자는 opencode가 세션을 busy라고 답하면 `continue`했다.
+  opencode 자체가 멈춘 경우(part는 running인데 턴이 끝나지 않음)에는
+  끊지 못해 세션 스피너와 큐가 영구 고착됐다.
+- 결정(1): 판정을 바꾼다. bash part running + `경과 > input.timeout + 5초`
+  이면 opencode busy/idle 질의 없이 중단한다. 기본 제한 120초, 상한 600초,
+  유예(grace) 5초. 승인 대기 중인 세션만 기존처럼 제외.
+- 결정(2): opencode API에는 tool 단위 kill이 없어 **세션 턴 전체**를
+  `POST /session/:id/abort`로 abort한다. 부작용: opencode가 스스로
+  timeout을 처리하면 모델이 오류를 받고 이어가지만, 우리가 abort하면
+  그 턴이 종료된다. 그래서 5초 유예를 두고 opencode 선처리를 먼저 기다린다.
+- 결정(3): abort는 partId당 1회만 보낸다(감시자 내부 Set). abort 성패와
+  무관하게 `markPartOrphan(reason=timeout)` → 세션 idle → `abortQueueInFlight`
+  → `sweepAbortTracked`를 수행한다. opencode가 응답하지 않아도 화면은 풀린다.
+- 결정(4): 전역 타이머를 10초 → 5초로 줄인다. 세션별 타이머는 만들지
+  않는다. 실제 중단 시점은 제한 + 5~10초. 남은 백그라운드 프로세스는
+  죽이지 않는다 — 사용자가 의도적으로 띄운 서버일 수 있다.
+- 결정(5): 표시용 기본값/상한/유예를 `shared/src/lib/bashTimeouts.ts`로
+  옮겨 감시자와 화면이 같은 숫자를 쓴다. 화면의 1초 시계는 running + 보일
+  때만 도는 로컬 UI 타이머이며 서버 폴링이 아니다(D29 해석: D29 금지
+  대상은 같은 query key의 observer 중복 refetch이지 표시용 시계가 아님).
+- 결정(6): orphan 이유를 `reconcile_orphans.reason`에 저장하고
+  `/api/session-status`의 `orphanReasons`로 내려준다. timeout orphan 카드는
+  "타임아웃 실패 (Ns 초과로 중단됨)"으로 표시하고, 같은 part의 토스트는
+  localStorage 키로 1회만 띄운다. running 카드는 "경과 / 제한"과 제한
+  초과 후 "시간 초과 — 중단 중…"을 보여준다.
+- 검증: watchdog 단위 8건 green, e2e UI 회귀 1건 추가, tsc clean,
+  lint 신규 0건(기존 47 errors/18 warnings 유지), encoding strict 통과.
+- red 원문: `6 failed | 2 passed`. `expected [] to deeply equal ['s1']`
+  (abort 0회), `expected false to be true` (grace 30s), `toMatch()` got
+  undefined (로그 형식 미구현).
