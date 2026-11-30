@@ -1320,3 +1320,14 @@
 - 결정(4): 상태·쿼리·캐시·핸들러 로직은 바꾸지 않고 프롭과 마크업만 추가했다.
 - 검증: frontend tsc clean, eslint 0 problems, encoding strict clean,
   playwright `--list` 492건 파싱 확인(실제 e2e 미실행).
+
+## D93 사용자 질문 중복 표시 제거 (2026-11-30)
+- 결정(1): D92에서 전체 불러오기/상세 목록에 사용자 메시지 카드가 같이 나와
+  원본 질문 행과 두 번 보였다. 전체보기·상세 목록에서는 `role === 'user'` 행을
+  제외하고 AI 답변만 `MessageBlock`으로 렌더한다.
+- 결정(2): 질문 전체는 원본 행의 본문 영역에만 둔다. 펼쳤을 때 `fullUserText`로
+  교체하고 `max-h-24 overflow-y-auto`로 길이를 제한해 아래 목록과 시각적으로
+  겹치지 않게 한다.
+- 결정(3): `전체 불러오기 (N)`의 N도 사용자 행을 뺀 AI 답변 수로 표시한다.
+  답변이 없으면 `AI 답변이 없습니다`를 보여준다.
+- 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.

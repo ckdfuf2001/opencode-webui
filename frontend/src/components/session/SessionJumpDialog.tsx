@@ -404,6 +404,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                 const rows = entryTurnCache.current.get(userId) ?? null
                 const loading = entryLoadingIds.has(userId)
                 const fullUserText = rows?.find((r) => r.messageId === userId)?.text || g.user.preview
+                const replies = rows?.filter((r) => r.role !== 'user') ?? []
                 const allOpen = entryAllIds.has(userId)
 
                 return (
@@ -429,7 +430,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                       }}
                       onMove={() => onJump(userId)}
                     >
-                      <p className={expanded ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 break-words'}>
+                      <p className={expanded ? 'max-h-24 overflow-y-auto whitespace-pre-wrap break-words' : 'line-clamp-2 break-words'}>
                         {fullUserText || EMPTY_TEXT}
                       </p>
                       {expanded && (
@@ -448,15 +449,15 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                           className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-input px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
                         >
                           {loading && <InlineSpinner />}
-                          {allOpen ? '전체 접기' : loading ? '전체 불러오는 중…' : `전체 불러오기${rows ? ` (${rows.length})` : ''}`}
+                          {allOpen ? '전체 접기' : loading ? '전체 불러오는 중…' : `전체 불러오기${rows ? ` (${replies.length})` : ''}`}
                         </button>
                       )}
                     </Row>
 
                     {expanded && allOpen && (
                       <div className="ml-4 mt-2 max-h-72 space-y-2 overflow-y-auto border-l-2 border-border pl-4 pr-1" data-testid="jump-entry-all">
-                        {rows && rows.length > 0
-                          ? rows.map((row) => (
+                        {replies.length > 0
+                          ? replies.map((row) => (
                               <MessageBlock
                                 key={row.messageId}
                                 row={row}
@@ -464,7 +465,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                                 onCheck={() => toggleSelect(row.messageId)}
                               />
                             ))
-                          : <div className="px-2 py-1 text-xs text-muted-foreground">{loading ? '전체 불러오는 중…' : EMPTY_TEXT}</div>}
+                          : <div className="px-2 py-1 text-xs text-muted-foreground">{loading ? '전체 불러오는 중…' : 'AI 답변이 없습니다'}</div>}
                       </div>
                     )}
                   </div>
@@ -710,7 +711,7 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, las
 
       {expanded && detailOpen && (
         <div className="ml-4 mt-2 max-h-64 space-y-2 overflow-y-auto border-l-2 border-border pl-4 pr-1" data-testid="jump-turn-detail">
-          {(detailRows ?? []).map((row) => (
+          {(detailRows ?? []).filter((row) => row.role !== 'user').map((row) => (
             <MessageBlock
               key={row.messageId}
               row={row}
