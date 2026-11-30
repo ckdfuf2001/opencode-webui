@@ -308,6 +308,8 @@ interface CommandExplorerProps {
   onDelete?: (type: DialogType, item: { name: string; scope?: string; id?: string }) => void
   onBulkDelete?: (type: DialogType, items: { name: string; scope?: string; id?: string }[]) => void
   focusCommand?: CommandWithScope | null
+  opcodeUrl?: string | null
+  directory?: string
 }
 
 interface PendingArgs {
@@ -342,7 +344,7 @@ const EXPLORER_TABS: { value: ExplorerResourceType; label: string; Icon: typeof 
   { value: 'mcp', label: 'MCP', Icon: Plug },
 ]
 
-function CommandExplorer({ commands, skills, agents, mcpServers, plugins, loading, error, commandContentLookup = new Map(), skillContentLookup = new Map(), onExecute, onCreate, onEdit, onClone, onDelete, onBulkDelete, focusCommand }: CommandExplorerProps) {
+function CommandExplorer({ commands, skills, agents, mcpServers, plugins, loading, error, commandContentLookup = new Map(), skillContentLookup = new Map(), onExecute, onCreate, onEdit, onClone, onDelete, onBulkDelete, focusCommand, opcodeUrl, directory }: CommandExplorerProps) {
   const [tab, setTab] = useState<ExplorerResourceType>('command')
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<CommandWithScope | null>(null)
@@ -504,16 +506,32 @@ function CommandExplorer({ commands, skills, agents, mcpServers, plugins, loadin
     }
   }
 
+  const applyMcpAtRuntime = async (serverId: string): Promise<boolean> => {
+    const cfg = await settingsApi.getDefaultOpenCodeConfig()
+    const entry = (cfg?.content?.mcp as Record<string, unknown> | undefined)?.[serverId] as Record<string, unknown> | undefined
+    if (!entry) return false
+    const client = createOpenCodeClient(opcodeUrl ?? '', directory)
+    await client.addMcp(serverId, entry)
+    await client.connectMcp(serverId).catch(() => undefined)
+    return true
+  }
+
   const handleRestartMcp = async (serverId: string) => {
     if (restartingKey || bannerRestarting) return
     setRestartingKey(serverId)
     try {
+      const applied = await applyMcpAtRuntime(serverId)
+      if (applied) {
+        showToast.success(`MCP "${serverId}" reapplied without an OpenCode restart.`)
+        scheduleMcpRefresh()
+        return
+      }
       await settingsApi.restartOpenCodeServer()
       showToast.success(`OpenCode restart requested (applying MCP "${serverId}").`)
       scheduleMcpRefresh()
     } catch (err) {
-      console.error('Failed to restart OpenCode server:', err)
-      showToast.error('Failed to restart OpenCode.')
+      console.error('Failed to apply MCP at runtime:', err)
+      showToast.error('Failed to apply MCP.')
     } finally {
       setRestartingKey(null)
     }
@@ -523,12 +541,12 @@ function CommandExplorer({ commands, skills, agents, mcpServers, plugins, loadin
     if (bannerRestarting || restartingKey) return
     setBannerRestarting(true)
     try {
-      await settingsApi.restartOpenCodeServer()
-      showToast.success('OpenCode restart requested.')
+      await Promise.all(mcpServers.filter((m) => m.pending).map((m) => applyMcpAtRuntime(m.id)))
+      showToast.success('MCP changes applied without an OpenCode restart.')
       scheduleMcpRefresh()
     } catch (err) {
-      console.error('Failed to restart OpenCode server:', err)
-      showToast.error('Failed to restart OpenCode.')
+      console.error('Failed to apply MCP changes at runtime:', err)
+      showToast.error('Failed to apply MCP changes.')
     } finally {
       setBannerRestarting(false)
     }
@@ -539,12 +557,15 @@ function CommandExplorer({ commands, skills, agents, mcpServers, plugins, loadin
     if (checkingKey || restartingKey || bannerRestarting) return
     setCheckingKey(serverId)
     try {
+      const applied = await applyMcpAtRuntime(serverId)
       await explorerQueryClient.invalidateQueries({ queryKey: ['opencode', 'mcp'] })
       await explorerQueryClient.invalidateQueries({ queryKey: ['opencode', 'config'] })
       await explorerQueryClient.refetchQueries({ queryKey: ['opencode', 'mcp'] })
-      showToast.success(`MCP "${serverId}" status checked.`)
+      showToast.success(applied
+        ? `MCP "${serverId}" status checked and applied without a restart.`
+        : `MCP "${serverId}" status checked.`)
     } catch (err) {
-      console.error('Failed to check MCP status:', err)
+      console.error('Failed to check/apply MCP status:', err)
       showToast.error('Failed to check MCP status.')
     } finally {
       setCheckingKey(null)
@@ -674,8 +695,8 @@ function CommandExplorer({ commands, skills, agents, mcpServers, plugins, loadin
             <AlertCircle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0 text-amber-500" />
             <div className="flex-1 min-w-0">
               <p className="text-[11px] leading-snug text-amber-600 dark:text-amber-400">
-                MCP changes require an OpenCode restart.
-                <span className="text-muted-foreground"> (Setting → OpenCode → Restart Server)</span>
+                MCP changes are waiting to be applied.
+                <span className="text-muted-foreground"> (Applies at runtime — no OpenCode restart)</span>
               </p>
               <button
                 type="button"
@@ -688,7 +709,7 @@ function CommandExplorer({ commands, skills, agents, mcpServers, plugins, loadin
                 ) : (
                   <RefreshCw className="w-3 h-3" />
                 )}
-                {bannerRestarting ? 'Restarting...' : 'Restart now'}
+                {bannerRestarting ? 'Applying...' : 'Apply now'}
               </button>
             </div>
           </div>
@@ -815,7 +836,7 @@ function CommandExplorer({ commands, skills, agents, mcpServers, plugins, loadin
                             type="button"
                             disabled={deletingKey === name || restartingKey === name || checkingKey === name || bulkDeleting || bannerRestarting}
                             onClick={() => handleRestartMcp(name)}
-                            title="Restart OpenCode (apply MCP)"
+                            title="Apply MCP at runtime (no OpenCode restart)"
                             className="inline-flex items-center gap-1 text-[11px] text-amber-600 hover:text-amber-500 hover:underline disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:no-underline dark:text-amber-400"
                           >
                             {restartingKey === name ? (
@@ -823,7 +844,7 @@ function CommandExplorer({ commands, skills, agents, mcpServers, plugins, loadin
                             ) : (
                               <RefreshCw className="w-3 h-3" />
                             )}
-                            {restartingKey === name ? 'Restarting...' : 'Restart'}
+                            {restartingKey === name ? 'Applying...' : 'Apply'}
                           </button>
                           <button
                             type="button"
@@ -2068,7 +2089,7 @@ export function CommandsPanel({ open, onClose, opcodeUrl, sessionID, directory, 
         {tab === 'recall' ? (
           <RecallPanel repoId={repoId} sessionId={sessionID} onUseInChat={onUseInChat} />
         ) : tab === 'explorer' ? (
-          <CommandExplorer commands={commands} skills={skills} agents={agents} mcpServers={mcpServers} plugins={plugins} loading={loading} error={error} commandContentLookup={commandContentLookup} skillContentLookup={skillContentLookup} onExecute={onExecuteCommand} onCreate={(type) => { setCreateType(type); setCreateOpen(true) }} onEdit={handleEdit} onClone={handleClone} onDelete={handleDelete} onBulkDelete={handleBulkDelete} focusCommand={explorerFocus} />
+          <CommandExplorer commands={commands} skills={skills} agents={agents} mcpServers={mcpServers} plugins={plugins} loading={loading} error={error} commandContentLookup={commandContentLookup} skillContentLookup={skillContentLookup} onExecute={onExecuteCommand} onCreate={(type) => { setCreateType(type); setCreateOpen(true) }} onEdit={handleEdit} onClone={handleClone} onDelete={handleDelete} onBulkDelete={handleBulkDelete} focusCommand={explorerFocus} opcodeUrl={opcodeUrl} directory={directory} />
         ) : (
           <div className="flex-1 min-h-0 flex flex-col">
             <div className="p-3 pb-0 flex-shrink-0">
@@ -2381,6 +2402,7 @@ export function CommandsPanel({ open, onClose, opcodeUrl, sessionID, directory, 
         }}
         availableSkills={availableSkills}
         directory={directory}
+        opcodeUrl={opcodeUrl}
         initialType={createType}
         editing={editing}
         cloning={cloning}

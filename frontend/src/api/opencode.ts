@@ -224,6 +224,14 @@ export class OpenCodeClient {
     return (response.data ?? {}) as Record<string, { status: 'connected' | 'disabled' | 'failed'; error?: string }>
   }
 
+  async addMcp(name: string, config: Record<string, unknown>): Promise<void> {
+    await this.client.post('/mcp', { name, config })
+  }
+
+  async connectMcp(name: string): Promise<void> {
+    await this.client.post(`/mcp/${encodeURIComponent(name)}/connect`)
+  }
+
   async listCommands(timeoutMs?: number) {
     const response = await this.client.get<CommandListResponse>(
       '/command',

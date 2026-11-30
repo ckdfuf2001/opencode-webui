@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { registryApi, type RegistryType, type RegistryScope, type RegistryAgentMode } from '@/api/registry'
 import { settingsApi } from '@/api/settings'
+import { createOpenCodeClient } from '@/api/opencode'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -47,6 +48,7 @@ interface CreateCommandDialogProps {
   onCreated: () => void
   availableSkills?: string[]
   directory?: string
+  opcodeUrl?: string | null
   initialType?: DialogType
   editing?: EditingEntry | null
   cloning?: EditingEntry | null
@@ -103,7 +105,7 @@ function buildCommandTemplate(steps: string[], extra: string): string {
   return lines.join('\n')
 }
 
-export function CreateCommandDialog({ open, onOpenChange, onCreated, availableSkills = [], directory, initialType = 'command', editing = null, cloning = null }: CreateCommandDialogProps) {
+export function CreateCommandDialog({ open, onOpenChange, onCreated, availableSkills = [], directory, opcodeUrl, initialType = 'command', editing = null, cloning = null }: CreateCommandDialogProps) {
   const [type, setType] = useState<DialogType>(initialType)
   const [scope, setScope] = useState<RegistryScope>(initialType === 'mcp' ? 'global' : 'project')
   const [agent, setAgent] = useState('')
@@ -295,7 +297,15 @@ export function CreateCommandDialog({ open, onOpenChange, onCreated, availableSk
         mcp: { ...currentMcp, [serverId]: mcpEntry },
       }
       await settingsApi.updateOpenCodeConfig(config.name, { content: updatedConfig })
-      showToast.success(`MCP server "${serverId}" saved to configuration "${config.name}".`)
+      try {
+        const client = createOpenCodeClient(opcodeUrl ?? '', directory)
+        await client.addMcp(serverId, mcpEntry)
+        await client.connectMcp(serverId).catch(() => undefined)
+        showToast.success(`MCP server "${serverId}" saved and applied without a restart.`)
+      } catch (runtimeErr) {
+        console.error('Failed to apply MCP server at runtime:', runtimeErr)
+        showToast.warning(`MCP server "${serverId}" saved, but it could not be applied live yet.`)
+      }
       onCreated()
       reset()
       onOpenChange(false)

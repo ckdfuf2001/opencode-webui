@@ -249,8 +249,17 @@ export function createSettingsRoutes(db: Database) {
         
         await patchOpenCodeConfig(config.content)
         
-        if (existingConfig && (hasMcpChanged(existingConfig.content, config.content) || hasProviderChanged(existingConfig.content, config.content))) {
-          logger.info('MCP/provider configuration changed, restarting OpenCode server')
+        const mcpChanged = existingConfig ? hasMcpChanged(existingConfig.content, config.content) : false
+        const providerChanged = existingConfig ? hasProviderChanged(existingConfig.content, config.content) : false
+        if (mcpChanged && !providerChanged) {
+          logger.info('MCP configuration changed, reloading OpenCode instance (no process restart)')
+          try {
+            await opencodeServerManager.reloadAndVerify(getWorkspacePath())
+          } catch (error) {
+            logger.error('Failed to reload OpenCode after MCP change:', error)
+          }
+        } else if (providerChanged) {
+          logger.info('Provider configuration changed, restarting OpenCode server')
           await opencodeServerManager.restart()
         }
       }

@@ -356,7 +356,7 @@ export const openApiSpec = {
     '/api/settings/opencode-configs/{name}': {
       put: {
         tags: ['settings'],
-        summary: 'Update an OpenCode config (restarts OpenCode server if MCP changed)',
+        summary: 'Update an OpenCode config (reloads instance on MCP change, restarts on provider change)',
         parameters: [{ name: 'name', in: 'path', required: true, schema: { type: 'string' } }],
         requestBody: {
           required: true,
