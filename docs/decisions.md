@@ -1290,3 +1290,19 @@
   `jump-turn-detail-btn`, `jump-row-move`, `응답에서 일치`, `이동`은 유지했다.
 - 검증: frontend tsc clean, eslint 0 problems, encoding strict clean,
   playwright `--list` 492건 파싱 확인(실제 e2e 미실행).
+
+## D91 Go to message 화면 면 정리와 라벨 확정 (2026-11-30)
+- 결정(1): D90의 배지(`질문`/`답변`)는 `사용자`(굵게) / `AI`(연하게) 텍스트로
+  바꾼다. 턴 번호(`#N`)는 사용자에게 의미가 없어 전부 제거한다.
+- 결정(2): `DialogContent`에 `p-0 gap-0 overflow-hidden`을 적용하고 헤더·툴바·목록을
+  border로만 나눈다. 툴바는 `h-10` 한 줄, 상태는 왼쪽·버튼은 오른쪽, 선택이 없으면
+  `선택 해제`/내보내기를 숨긴다.
+- 결정(3): AI 답변과 상세는 `ml-3 border-l-2 border-border pl-3`로 묶고, 질문 사이는
+  `border-b border-border/60`로 구분한다. 트리는 기본 세로선 하나만 쓴다.
+- 결정(4): 행의 키보드 핸들러에 `e.target !== e.currentTarget` 가드를 넣어 체크박스나
+  `이동` 버튼에 포커스가 있을 때 Enter로 행이 열리지 않게 한다.
+- 결정(5): 빈 문구는 `내용 없음`, 응답 전용 히트 배지는 `답변에서 일치`로 확정하고
+  `session-jump.spec.ts`의 텍스트 의존 선택자를 함께 갱신했다. `data-testid`와
+  `data-turn-key`는 그대로 유지한다.
+- 검증: frontend tsc clean, eslint 0 problems, encoding strict clean,
+  playwright `--list` 492건 파싱 확인(실제 e2e 미실행).
