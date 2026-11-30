@@ -1261,3 +1261,13 @@
   단순 나열해 중간 메시지가 빠지지 않음을 보장한다. 추가 fetch는 없다.
 - 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
   UI 레이아웃만 바뀌어 신규 단위 테스트는 없음.
+
+## D89 전체보기 본문 카드 정리 (2026-11-30)
+- 결정(1): D88의 전체보기가 메시지를 한 줄씩 쏟아내 보기 어려웠다. 검색 화면의
+  펼침과 같은 형태로, 메시지마다 별도 카드를 두고 헤더(`You/Asst #turnIndex`)와
+  본문을 분리한다.
+- 결정(2): 사용자 메시지는 강조 카드, assistant 응답은 들여쓴 카드에 `├ / └`를
+  붙여 턴 구조를 유지한다. 전체보기 영역은 `max-h-72` 스크롤로 길이를 제한한다.
+- 결정(3): 헤더/요약 본문 2줄 구조(D87)와 `load all` 본문 교체(D88)는 그대로 유지한다.
+- 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
+  UI 레이아웃만 바뀌어 신규 단위 테스트는 없음.
