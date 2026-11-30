@@ -204,10 +204,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
   }
 
   const handleRowClick = (id: string) => {
-    if (!rangeMode) {
-      onJump(id)
-      return
-    }
+    if (!rangeMode) return
     if (rangeStart == null) {
       setRangeStart(id)
       return
@@ -405,9 +402,10 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                       created={m.created}
                       checked={selectedIds.has(m.id)}
                       rangeStart={rangeMode && rangeStart === m.id}
-                      onCheck={() => toggleSelect(m.id)}
-                      onJump={() => handleRowClick(m.id)}
-                    />
+                       onCheck={() => toggleSelect(m.id)}
+                       onRowClick={() => handleRowClick(m.id)}
+                       onJump={() => onJump(m.id)}
+                     />
                   )
                 }
                 const userId = g.user.id
@@ -430,7 +428,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                       checked={allChecked}
                       rangeStart={rangeMode && rangeStart === userId}
                       onCheck={() => toggleEntryTurn(g.key)}
-                      onJump={() => {
+                      onRowClick={() => {
                         if (rangeMode) {
                           handleRowClick(userId)
                           return
@@ -443,6 +441,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                         })
                         if (!expanded) loadEntryTurn(userId)
                       }}
+                      onJump={() => onJump(userId)}
                     />
                     {expanded && (
                       <div className="ml-6 border-l border-input pl-2 mt-1 space-y-1" data-testid="jump-entry-replies">
@@ -482,16 +481,6 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                             ))}
                           </div>
                         )}
-                        <div className="px-2 py-1">
-                          <button
-                            type="button"
-                            data-testid="jump-entry-move"
-                            onClick={() => onJump(userId)}
-                            className="text-[11px] px-2 py-0.5 rounded border border-input hover:bg-accent text-muted-foreground"
-                          >
-                            이동
-                          </button>
-                        </div>
                       </div>
                     )}
                   </div>
@@ -573,6 +562,15 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
         />
         <span className="text-[10px] font-medium w-14 shrink-0 text-blue-500">You</span>
         <span className="text-xs truncate flex-1">{userText || '(empty)'}</span>
+        <button
+          type="button"
+          data-testid="jump-row-move"
+          onClick={(e) => { e.stopPropagation(); onJump() }}
+          className="text-[10px] px-1.5 py-0.5 rounded border border-input hover:bg-accent text-muted-foreground shrink-0"
+          title="이 턴으로 이동"
+        >
+          이동
+        </button>
         {respOnly && (
           <span className="text-[10px] rounded bg-amber-500/15 text-amber-500 px-1 shrink-0" title="검색어가 응답에만 있어 속한 턴을 보여줍니다">응답에서 일치</span>
         )}
@@ -598,14 +596,6 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
             >
               {detailOpen ? '상세 닫기' : detailLoading ? '불러오는 중…' : '상세'}
             </button>
-            <button
-              type="button"
-              onClick={(e) => { e.stopPropagation(); onJump() }}
-              className="text-[11px] px-2 py-0.5 rounded border border-input hover:bg-accent text-muted-foreground"
-              title="해당 메시지로 이동"
-            >
-              이동
-            </button>
           </div>
         </div>
       )}
@@ -626,7 +616,7 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
   )
 }
 
-function JumpRow({ no, role, preview, created, checked, rangeStart, nested = false, last = false, full = false, onCheck, onJump }: {
+function JumpRow({ no, role, preview, created, checked, rangeStart, nested = false, last = false, full = false, onCheck, onRowClick, onJump }: {
   no: number
   role: string
   preview: string
@@ -637,11 +627,12 @@ function JumpRow({ no, role, preview, created, checked, rangeStart, nested = fal
   last?: boolean
   full?: boolean
   onCheck: () => void
+  onRowClick: () => void
   onJump: () => void
 }) {
   return (
     <div
-      onClick={onJump}
+      onClick={onRowClick}
       className={`w-full text-left px-2 py-1.5 rounded-md hover:bg-accent flex items-baseline gap-2 cursor-pointer ${checked ? 'bg-primary/5 ring-1 ring-primary/30' : ''} ${rangeStart ? 'ring-1 ring-primary/60 bg-primary/10' : ''}`}
     >
       <input
@@ -657,6 +648,15 @@ function JumpRow({ no, role, preview, created, checked, rangeStart, nested = fal
         {nested ? (last ? '└ Asst' : '├ Asst') : role === 'user' ? 'You' : 'Asst'}
       </span>
       <span className={`text-xs flex-1 ${full ? 'whitespace-pre-wrap break-words' : 'truncate'}`}>{preview}</span>
+      <button
+        type="button"
+        data-testid="jump-row-move"
+        onClick={(e) => { e.stopPropagation(); onJump() }}
+        className="text-[10px] px-1.5 py-0.5 rounded border border-input hover:bg-accent text-muted-foreground shrink-0"
+        title="이 메시지로 이동"
+      >
+        이동
+      </button>
       {created ? (
         <span className="text-[10px] text-muted-foreground shrink-0">
           {formatChatTime(created)}
