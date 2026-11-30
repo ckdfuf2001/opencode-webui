@@ -1228,3 +1228,13 @@
   `test/lib/search-turns.test.ts` 2건 실패(9 passed, 2 failed).
 - 검증: 해당 테스트 11건 green, frontend tsc clean, eslint 0 problems,
   encoding strict clean.
+
+## D86 행 클릭은 이동하지 않고 각 행에 이동 버튼 (2026-11-30)
+- 결정(1): Go to message 목록의 행 클릭은 이동을 일으키지 않는다. 일반 모드에서
+  사용자 행은 펼침/접기만 하고, 그 외 행은 아무 동작도 하지 않는다. 범위 선택
+  모드에서는 기존처럼 시작·종료 지점으로만 쓰인다.
+- 결정(2): 모든 목록 행(전체 목록의 사용자·assistant, 검색 결과의 턴 행)에
+  `이동` 버튼을 직접 단다. 버튼 클릭만 `onJump`를 호출하고 행 클릭으로는
+  전파되지 않게 stopPropagation한다. 펼친 영역의 중복 이동 버튼은 제거했다.
+- 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
+  UI 동작만 바뀌어 신규 단위 테스트는 없음.
