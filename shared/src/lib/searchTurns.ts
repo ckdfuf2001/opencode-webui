@@ -34,3 +34,57 @@ export function groupSearchHits(hits: TurnHitLike[]): TurnGroup[] {
   })
   return groups
 }
+
+export interface ExportTurnRow {
+  id: string
+  role: string
+  text: string
+}
+
+export interface ExportTurnGroup {
+  key: string
+  user: ExportTurnRow | null
+  replies: ExportTurnRow[]
+}
+
+export function groupExportTurns(rows: ExportTurnRow[]): ExportTurnGroup[] {
+  const groups: ExportTurnGroup[] = []
+  let cur: ExportTurnGroup | null = null
+  for (const row of rows) {
+    if (row.role === 'user' || cur == null) {
+      cur = { key: row.id, user: row.role === 'user' ? row : null, replies: [] }
+      groups.push(cur)
+      if (row.role !== 'user') cur.replies.push(row)
+    } else {
+      cur.replies.push(row)
+    }
+  }
+  return groups
+}
+
+export function buildTurnTreeText(groups: ExportTurnGroup[]): string[] {
+  const lines: string[] = []
+  for (const group of groups) {
+    if (!group.user) {
+      for (const reply of group.replies) lines.push(...prefixLines(`${labelOf(reply.role)}: `, '', reply.text))
+      continue
+    }
+    lines.push(...prefixLines('You: ', '', group.user.text))
+    group.replies.forEach((reply, i) => {
+      const branch = i === group.replies.length - 1 ? '└ ' : '├ '
+      lines.push(...prefixLines(`${labelOf(reply.role)}: `, `  ${branch}`, reply.text))
+    })
+  }
+  return lines
+}
+
+function labelOf(role: string): string {
+  return role === 'user' ? 'You' : role === 'assistant' ? 'Assistant' : role
+}
+
+function prefixLines(head: string, prefix: string, text: string): string[] {
+  const parts = text.split('\n')
+  if (parts.length === 0) return [`${prefix}${head}`]
+  const continuation = ' '.repeat(prefix.length + head.length)
+  return parts.map((part, i) => (i === 0 ? `${prefix}${head}${part}` : `${continuation}${part}`))
+}

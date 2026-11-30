@@ -1175,3 +1175,19 @@
   60초 fresh라 재실행 없음). 제품 코드는 그대로 둔다. node 호환 sqlite
   환경에서 reindex가 실패할 수 있어 하네스가 FTS에 직접 INSERT한다.
   reindex 실패 자체는 이번에 고치지 않음 (게이트와 엮이면 D82에 근거).
+
+## D83 검색/출력의 사용자 채팅을 턴 트리로 표시 (2026-11-30)
+- 결정(1): 채팅 검색 결과와 선택 출력(md/txt/html/pdf)은 사용자 메시지를
+  루트로 두고 그 아래 assistant 응답을 `├ / └` 트리로 붙인다. 메시지가
+  섞여 전부 납작하게 나열되던 문제를 제거한다.
+- 결정(2): 트리 경계는 D82의 `groupSearchHits` 규칙(사용자 → 다음 사용자
+  전까지, 세션별)을 재사용한다. 신규 공용 함수 `groupExportTurns`,
+  `buildTurnTreeText`를 `shared/src/lib/searchTurns.ts`에 두고 검색 화면과
+  출력 포맷이 함께 쓴다.
+- 결정(3): 검색 화면에서 사용자 히트는 접힌 상태로 두고, 같은 턴의 assistant
+  히트는 들여쓴 자식 행으로만 보여준다. 행을 열면 `/messages/expand`로 그 턴
+  전체를 불러와 같은 트리 모양으로 펼친다. 체크박스는 기존 턴 선택 규칙을 유지한다.
+- red 원문: `TypeError: (0 , groupExportTurns) is not a function` —
+  `test/lib/search-turns.test.ts` 3건 실패(5 passed, 3 failed).
+- 검증: 해당 테스트 7건 green, frontend tsc clean, eslint 신규 0
+  (기존 Search.tsx any/empty-block 등은 유지), encoding strict clean.

@@ -21,6 +21,7 @@ import { listRepos } from '@/api/repos'
 import { Search as SearchIcon, History, GitCommit, Trash2, Copy, CornerDownLeft, X } from 'lucide-react'
 import { showToast } from '@/lib/toast'
 import { toggleTurn } from '@/lib/turnSelection'
+import { buildTurnTreeText, groupExportTurns, type ExportTurnRow } from '@opencode-webui/shared/lib/searchTurns'
 import { SelectedExportButtons } from '@/components/session/SelectedExportButtons'
 
 
@@ -124,23 +125,50 @@ export function Search() {
     return data.hits.filter((h: any) => h.kind === kind)
   }, [data?.hits, kind])
 
+  const replyMap = useMemo(() => {
+    const map = new Map<string, { hit: RecallHit; index: number }[]>()
+    filteredHits.forEach((h, i) => {
+      if (h.kind !== 'message' || h.role !== 'user' || !h.messageId) return
+      const replies: { hit: RecallHit; index: number }[] = []
+      for (let j = i + 1; j < filteredHits.length; j++) {
+        const next = filteredHits[j]
+        if (next.kind !== 'message' || next.sessionId !== h.sessionId) break
+        if (next.role === 'user') break
+        replies.push({ hit: next, index: j })
+      }
+      if (replies.length > 0) map.set(h.messageId, replies)
+    })
+    return map
+  }, [filteredHits])
+
+  const nestedReplyKeys = useMemo(() => {
+    const keys = new Set<string>()
+    for (const replies of replyMap.values()) for (const { hit } of replies) keys.add(String(hit.messageId ?? ''))
+    return keys
+  }, [replyMap])
+
   // 필터 옆 클립보드/채팅 버튼은 전체 블록 — 정제: 상세보기와 동일 양식, 전후 확장 시 해당 히트는 전후 전체로
   const filteredBlock = useMemo(() => {
     if (!data?.hits) return ''
     if (filteredHits.length === 0) return ''
     const lines = ['=======', '<memory-recall>', `query: "${effectiveQ}"`]
+    const rows: ExportTurnRow[] = []
     for (const h of filteredHits) {
-      const repo = repoName(h.repoId)
-      if (h.kind === 'message' && h.messageId && expandedId === h.messageId && expandedData) {
-        lines.push(`- [${h.kind}] ${repo} session ${h.sessionId?.slice(0,8) ?? ''}`)
-        for (const r of expandedData.rows) lines.push(`${r.role} #${r.turnIndex}\n${r.text}`)
+      if (h.kind !== 'message') {
+        lines.push(`- [${h.kind}] ${h.snippet} — ${h.meta} repo ${repoName(h.repoId)}`)
+        continue
+      }
+      if (nestedReplyKeys.has(h.messageId ?? '')) continue
+      if (expandedId === h.messageId && expandedData) {
+        for (const r of expandedData.rows) rows.push({ id: r.messageId, role: r.role, text: `#${r.turnIndex} ${r.text}` })
       } else {
-        lines.push(`- [${h.kind}] ${h.snippet} — ${h.meta} repo ${repo}`)
+        rows.push({ id: String(h.messageId ?? ''), role: h.role ?? 'assistant', text: h.snippet })
       }
     }
+    lines.push(...buildTurnTreeText(groupExportTurns(rows)))
     lines.push('</memory-recall>')
     return lines.join('\n')
-  }, [data?.hits, filteredHits, effectiveQ, repos, expandedId, expandedData])
+  }, [data?.hits, filteredHits, effectiveQ, repos, expandedId, expandedData, nestedReplyKeys])
 
   const filteredJson = useMemo(() => {
     if (!filteredHits.length) return ''
@@ -248,9 +276,13 @@ export function Search() {
       return
     }
     try {
-      const d = await expandMessage(messageId, 3)
+      const d = await expandMessage(messageId, 20)
+      const sorted = [...d.rows].sort((a, b) => a.turnIndex - b.turnIndex)
+      const start = sorted.findIndex((r) => r.messageId === messageId)
+      const rows = start >= 0 ? sorted.slice(start) : sorted
+      const end = rows.findIndex((r, i) => i > 0 && r.role === 'user')
       setExpandedId(messageId)
-      setExpandedData(d)
+      setExpandedData({ center: d.center, rows: end >= 0 ? rows.slice(0, end) : rows })
     } catch {}
   }
   const handleCommitClick = async (sha: string, repoId: number | null) => {
@@ -441,6 +473,8 @@ export function Search() {
                   const key = hit.kind === 'message' ? hit.messageId : `${hit.repoId}:${hit.sha}`
                   const isMessage = hit.kind === 'message'
                   const isRangeStart = rangeMode && rangeStart != null && rangeStart === key
+                  if (isMessage && hit.role !== 'user' && nestedReplyKeys.has(key)) return null
+                  const replies = isMessage && hit.role === 'user' ? (replyMap.get(hit.messageId) ?? []) : []
                   return (
                     <div key={key || i} onClick={() => handleRowClick(hit)} className={`rounded-md border p-2.5 space-y-1.5 cursor-pointer hover:border-primary/30 ${isRangeStart ? 'border-primary ring-1 ring-primary/40 bg-primary/5' : 'border-input bg-background'}`}>
                       <div className="flex items-center gap-0 flex-nowrap overflow-hidden rounded-md bg-muted/20">
@@ -457,12 +491,14 @@ export function Search() {
                       {isMessage ? (
                         expandedId === hit.messageId && expandedData ? (
                           <div className="space-y-1.5">
-                            {expandedData.rows.map((row) => {
+                            {expandedData.rows.map((row, ri) => {
                               const isCenter = row.messageId === expandedData.center.messageId
+                              const isReply = ri > 0 || row.role !== 'user'
+                              const lastReply = !expandedData.rows.slice(ri + 1).some((r) => r.role !== 'user')
                               return (
-                                <div key={row.messageId} className={`p-2 rounded text-xs relative ${isCenter ? 'bg-accent border border-input' : 'bg-muted/30'}`}>
+                                <div key={row.messageId} className={`p-2 rounded text-xs relative ${isCenter ? 'bg-accent border border-input' : 'bg-muted/30'} ${isReply ? 'ml-5 border-l border-input pl-3' : ''}`}>
                                   <div className="flex gap-2 text-[10px] text-muted-foreground mb-1 pr-20">
-                                    <span>{row.role}</span>
+                                    <span>{isReply ? (lastReply ? '└' : '├') : ''} {row.role}</span>
                                     <span>#{row.turnIndex}</span>
                                   </div>
                                   {isCenter && <a href={openChatHref(hit)} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="absolute top-1.5 right-1.5 inline-flex items-center gap-0.5 text-[10px] px-1.5 py-0.5 rounded bg-background/90 backdrop-blur border border-input shadow-sm hover:bg-muted text-primary underline"><CornerDownLeft className="w-2.5 h-2.5" /> open chat</a>}
@@ -497,6 +533,20 @@ export function Search() {
                             </div>
                           )}
                         </>
+                      )}
+                      {replies.length > 0 && (
+                        <div className="ml-5 border-l border-input pl-3 space-y-1.5">
+                          {replies.map(({ hit: r, index: ri }, idx) => (
+                            <div key={r.messageId || ri} onClick={() => handleRowClick(r)} className="p-2 rounded text-xs bg-muted/30 hover:bg-accent cursor-pointer">
+                              <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground mb-1">
+                                <Checkbox checked={selectedHits.has(String(r.messageId ?? ''))} onCheckedChange={() => handleCheck(r, ri)} onClick={(e) => e.stopPropagation()} className="h-3 w-3" />
+                                <span>{idx === replies.length - 1 ? '└' : '├'} {r.role ?? 'assistant'}</span>
+                                <span>#{r.turnIndex ?? ''}</span>
+                              </div>
+                              <div className="whitespace-pre-wrap break-words">{highlightSnippet(r.snippet)}</div>
+                            </div>
+                          ))}
+                        </div>
                       )}
                     </div>
                   )
