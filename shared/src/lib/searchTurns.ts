@@ -22,6 +22,25 @@ export function isResponseHit(hit: Pick<TurnHitLike, 'role'>): boolean {
   return hit.role !== undefined && hit.role !== 'user'
 }
 
+export interface TurnRowLike {
+  messageId: string
+  role?: string
+  turnIndex?: number
+}
+
+export function sliceTurnRows<T extends TurnRowLike>(rows: T[], userMessageId: string): T[] {
+  const sorted = [...rows].sort((a, b) => (a.turnIndex ?? 0) - (b.turnIndex ?? 0))
+  const start = sorted.findIndex((r) => r.messageId === userMessageId)
+  if (start < 0) return sorted
+  const out: T[] = []
+  for (let i = start; i < sorted.length; i++) {
+    const row = sorted[i]!
+    if (i > start && row.role === 'user') break
+    out.push(row)
+  }
+  return out
+}
+
 export function groupSearchHits(hits: TurnHitLike[]): TurnGroup[] {
   const groups: TurnGroup[] = []
   let cur: TurnGroup | null = null

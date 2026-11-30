@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildTurnTreeText, groupExportTurns, groupSearchHits, groupTurnItems, isResponseHit } from '@opencode-webui/shared/lib/searchTurns'
+import { buildTurnTreeText, groupExportTurns, groupSearchHits, groupTurnItems, isResponseHit, sliceTurnRows } from '@opencode-webui/shared/lib/searchTurns'
 
 /**
  * F1-2: 검색 결과 턴 그룹화 (user → 다음 user, 세션별) + "응답에서 일치" 판정.
@@ -43,6 +43,22 @@ describe('isResponseHit', () => {
     expect(isResponseHit({ sessionId: 's', messageId: 'a', role: 'assistant' })).toBe(true)
     expect(isResponseHit({ sessionId: 's', messageId: 'u', role: 'user' })).toBe(false)
     expect(isResponseHit({ sessionId: 's', messageId: 'x' })).toBe(false)
+  })
+})
+
+describe('sliceTurnRows', () => {
+  const rows = [
+    { messageId: 'a0', role: 'assistant', text: '이전 턴', turnIndex: 0 },
+    { messageId: 'u1', role: 'user', text: '질문', turnIndex: 1 },
+    { messageId: 'a1', role: 'assistant', text: '답변 1', turnIndex: 2 },
+    { messageId: 'a2', role: 'assistant', text: '마지막 답변', turnIndex: 3 },
+    { messageId: 'u2', role: 'user', text: '다음 질문', turnIndex: 4 },
+  ]
+  it('사용자 메시지부터 다음 사용자 전까지 자른다', () => {
+    expect(sliceTurnRows(rows, 'u1').map((r) => r.messageId)).toEqual(['u1', 'a1', 'a2'])
+  })
+  it('입력 순서가 뒤섞여도 turnIndex로 정렬한다', () => {
+    expect(sliceTurnRows([rows[2]!, rows[0]!, rows[4]!, rows[1]!, rows[3]!], 'u1').map((r) => r.messageId)).toEqual(['u1', 'a1', 'a2'])
   })
 })
 
