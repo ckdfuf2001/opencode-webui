@@ -1238,3 +1238,15 @@
   전파되지 않게 stopPropagation한다. 펼친 영역의 중복 이동 버튼은 제거했다.
 - 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
   UI 동작만 바뀌어 신규 단위 테스트는 없음.
+
+## D87 Go to message 행을 헤더/본문으로 분리 (2026-11-30)
+- 결정(1): 한 줄에 메타·본문·버튼이 몰리던 행을 헤더와 본문으로 나눈다.
+  헤더에는 누구인지(You/Asst), 일시, `이동` 버튼을 두고, 본문은 아래에
+  최대 두 줄로 표시한다. 선택 체크박스는 헤더 왼쪽에 유지한다.
+- 결정(2): 다이얼로그 폭을 `max-w-lg`에서 `max-w-2xl`로 넓히고 행 패딩을
+  `px-2 py-1.5` → `px-3 py-2`로 늘려 행이 좁아 보이던 문제를 해소한다.
+- 결정(3): 펼친 사용자 질문은 본문 영역에서 스크롤 가능한 전체 텍스트로 보여주고,
+  접힌 행은 `line-clamp-2`로 두 줄만 노출한다. 검색 턴 행의 `응답에서 일치`
+  배지는 헤더에 남긴다.
+- 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
+  UI 레이아웃만 바뀌어 신규 단위 테스트는 없음.
