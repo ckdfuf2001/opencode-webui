@@ -1127,6 +1127,9 @@ export function SessionDetail() {
       }
       const title = (session as unknown as { title?: string })?.title || 'Untitled Session';
       const countNote = total > list.length ? ` (${list.length} of ${total})` : '';
+      // S1: Download all 동작은 그대로 두고 메모리 부하만 측정한다.
+      const heapMb = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize
+      console.info(`[download-all] messages=${list.length} total=${total} heapMB=${heapMb ? (heapMb / 1048576).toFixed(1) : 'n/a'}`);
       if (format === 'pdf') {
         if (!printSessionPdf(list, title)) {
           showToast.error('Popup blocked — allow popups for this site to print/PDF.');
