@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -16,12 +16,19 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 interface AddProviderDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
+  editProvider?: {
+    id: string
+    name?: string
+    npm?: string
+    baseURL?: string
+    models?: Record<string, { name?: string }>
+  } | null
 }
 
 // opencode provider id 규칙과 동일 (백단 ProviderIdSchema).
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9._-]*$/
 
-export function AddProviderDialog({ open, onOpenChange }: AddProviderDialogProps) {
+export function AddProviderDialog({ open, onOpenChange, editProvider = null }: AddProviderDialogProps) {
   const [step, setStep] = useState<'select' | 'customize'>('select')
   const [selectedTemplate, setSelectedTemplate] = useState<ProviderTemplate | null>(null)
   const [providerId, setProviderId] = useState('')
@@ -32,6 +39,32 @@ export function AddProviderDialog({ open, onOpenChange }: AddProviderDialogProps
   const [showManual, setShowManual] = useState(false)
   const [modelDraft, setModelDraft] = useState('')
   const queryClient = useQueryClient()
+
+  useEffect(() => {
+    if (!open) return
+    if (editProvider) {
+      setStep('customize')
+      setSelectedTemplate(null)
+      setProviderId(editProvider.id)
+      setProviderName(editProvider.name || editProvider.id)
+      setBaseURL(editProvider.baseURL || '')
+      setNpm(editProvider.npm || '@ai-sdk/openai-compatible')
+      setShowManual(true)
+      const draft = Object.entries(editProvider.models || {})
+        .map(([id, m]) => `${id} | ${m?.name || id}`)
+        .join('\n')
+      setModelDraft(draft)
+    } else {
+      setStep('select')
+      setSelectedTemplate(null)
+      setProviderId('')
+      setProviderName('')
+      setBaseURL('')
+      setNpm('@ai-sdk/openai-compatible')
+      setShowManual(false)
+      setModelDraft('')
+    }
+  }, [open, editProvider])
 
   const idError = providerId && !PROVIDER_ID_RE.test(providerId)
     ? '소문자/숫자로 시작하고 소문자·숫자·. - _ 만 사용하세요'
@@ -170,7 +203,7 @@ export function AddProviderDialog({ open, onOpenChange }: AddProviderDialogProps
         {step === 'customize' && (
           <>
             <DialogHeader>
-              <DialogTitle>Configure {selectedTemplate?.name || 'Custom Provider'}</DialogTitle>
+              <DialogTitle>{editProvider ? 'Edit Provider' : `Configure ${selectedTemplate?.name || 'Custom Provider'}`}</DialogTitle>
               <DialogDescription>
                 {selectedTemplate
                   ? 'Customize the provider settings before adding'
@@ -197,6 +230,7 @@ export function AddProviderDialog({ open, onOpenChange }: AddProviderDialogProps
                   onChange={(e) => setProviderId(e.target.value)}
                   placeholder="e.g., nvidia, ollama, my-provider"
                   className="bg-background border-border"
+                  disabled={!!editProvider}
                 />
                 <p className={`text-xs ${idError ? 'text-destructive' : 'text-muted-foreground'}`}>
                   {idError || 'Unique identifier (lowercase, no spaces)'}
@@ -294,7 +328,7 @@ export function AddProviderDialog({ open, onOpenChange }: AddProviderDialogProps
               </Button>
               <Button onClick={handleAdd} disabled={!canAdd}>
                 {addProviderMutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                Add Provider
+                {editProvider ? 'Save Changes' : 'Add Provider'}
               </Button>
             </DialogFooter>
           </>

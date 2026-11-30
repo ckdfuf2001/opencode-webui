@@ -107,6 +107,7 @@ export const DEFAULT_USER_PREFERENCES = {
   pushNotificationEnabled: false,
   pushNotificationDuration: 0,
   sseStreaming: false,
+  cancelStopsQueue: false,
   modelSnapshots: {},
 };
 

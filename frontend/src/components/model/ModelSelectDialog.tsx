@@ -32,6 +32,31 @@ import { Label } from "@/components/ui/label";
 import { updateQueuedChatsModel } from "@/api/chat-queue";
 import { chatQueueKeys } from "@/hooks/useChatQueue";
 
+const LAST_REFRESH_STORAGE_KEY = "model-last-refresh-by-provider";
+
+function readLastRefreshMap(): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(LAST_REFRESH_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const result: Record<string, number> = {};
+    for (const [id, value] of Object.entries(parsed)) {
+      if (typeof value === "number" && Number.isFinite(value)) result[id] = value;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function writeLastRefreshMap(map: Record<string, number>): void {
+  try {
+    localStorage.setItem(LAST_REFRESH_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    void 0
+  }
+}
+
 interface ModelSelectDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -49,7 +74,8 @@ export function ModelSelectDialog({
 }: ModelSelectDialogProps) {
   const [providers, setProviders] = useState<ProviderWithModels[]>([]);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshingProvider, setRefreshingProvider] = useState<string | null>(null);
+  const [lastRefreshByProvider, setLastRefreshByProvider] = useState<Record<string, number>>({});
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProvider, setSelectedProvider] = useState<string>("");
   const [useAsDefault, setUseAsDefault] = useState(false);
@@ -107,25 +133,20 @@ export function ModelSelectDialog({
     }
   }, [opcodeUrl, currentModel]);
 
-  // F1-1: 헤더 새로고침 — 커스텀 provider 전부에 refresh, 실패는 토스트 후 계속.
-  // 성공한 provider는 업스트림 id를 스냅샷으로 저장한다 (config에는 추가만
-  // 되므로 없어진 모델 판정은 업스트림 기준이어야 한다).
-  const refreshAllProviders = useCallback(async () => {
-    if (refreshing) return;
-    setRefreshing(true);
+  const refreshProvider = useCallback(async (providerId: string) => {
+    if (refreshingProvider) return;
+    setRefreshingProvider(providerId);
     try {
-      const cfg = await settingsApi.getDefaultOpenCodeConfig().catch(() => null);
-      const content = (cfg?.content ?? {}) as { provider?: Record<string, { options?: { baseURL?: string } }> };
-      const customIds = Object.keys(content.provider ?? {});
-      setCustomProviderIds(new Set(customIds));
-      const upstreamById = new Map<string, string[]>();
-      for (const pid of customIds) {
-        const target = providers.find((p) => p.id === pid);
-        const label = target ? formatProviderName(target) : pid;
+      const target = providers.find((p) => p.id === providerId);
+      const label = target ? formatProviderName(target) : providerId;
+      const isCustom = customProviderIds.has(providerId);
+      let upstream: string[] = [];
+      if (isCustom) {
         try {
-          upstreamById.set(pid, await fetchProviderUpstreamIds(pid));
+          upstream = await fetchProviderUpstreamIds(providerId);
         } catch {
           showToast.error(`새로고침 실패: ${label}`, { duration: 4000 });
+          return;
         }
       }
       invalidateProvidersCache();
@@ -134,20 +155,34 @@ export function ModelSelectDialog({
         fresh.map(async (p) => (p.models.length > 0 ? p : { ...p, models: await fetchProviderModels(p.id) })),
       );
       setProviders(filled);
-      setUpstreamByProvider(upstreamById);
-      // 스냅샷 저장 (성공한 provider만 업스트림 id로 교체).
-      const prev = (preferences?.modelSnapshots ?? {}) as Record<string, string[]>;
-      const next: Record<string, string[]> = { ...prev };
-      for (const [pid, ids] of upstreamById) next[pid] = [...new Set([...(prev[pid] ?? []), ...ids])];
-      try {
-        await updateSettingsAsync({ modelSnapshots: next } as Parameters<typeof updateSettingsAsync>[0]);
-      } catch {
-        /* 스냅샷 저장 실패는 조용히 (목록은 이미 갱신됨) */
+      if (isCustom) {
+        setUpstreamById((prev) => {
+          const next = new Map(prev);
+          next.set(providerId, upstream);
+          return next;
+        });
+      }
+      const now = Date.now();
+      const refreshed = readLastRefreshMap();
+      refreshed[providerId] = now;
+      setLastRefreshByProvider(refreshed);
+      writeLastRefreshMap(refreshed);
+      if (isCustom) {
+        const prevSnapshots = (preferences?.modelSnapshots ?? {}) as Record<string, string[]>;
+        const nextSnapshots: Record<string, string[]> = {
+          ...prevSnapshots,
+          [providerId]: [...new Set([...(prevSnapshots[providerId] ?? []), ...upstream])],
+        };
+        try {
+          await updateSettingsAsync({ modelSnapshots: nextSnapshots } as Parameters<typeof updateSettingsAsync>[0]);
+        } catch {
+          void 0
+        }
       }
     } finally {
-      setRefreshing(false);
+      setRefreshingProvider(null);
     }
-  }, [refreshing, providers, preferences, updateSettingsAsync]);
+  }, [refreshingProvider, providers, customProviderIds, preferences, updateSettingsAsync]);
 
   // F1-1: 없어진 모델 삭제. 커스텀은 config 에서 지우고, 카탈로그는 스냅샷에서만 지운다.
   const deleteRemovedModel = useCallback(async (providerId: string, modelId: string) => {
@@ -189,6 +224,7 @@ export function ModelSelectDialog({
       loadProviders();
       // 다이얼로그 열 때마다 "Use as default" 초기화
       setUseAsDefault(false);
+      setLastRefreshByProvider(readLastRefreshMap());
     }
   }, [open, loadProviders]);
 
@@ -327,7 +363,6 @@ export function ModelSelectDialog({
 
   // F1-1: 이번 마운트에 새로고침한 업스트림 id (없으면 현재 목록으로 폴백).
   const [upstreamByProvider, setUpstreamById] = useState<Map<string, string[]>>(new Map());
-  const setUpstreamByProvider = (m: Map<string, string[]>): void => setUpstreamById(new Map(m));
 
   // F1-1: 스냅샷에는 있는데 업스트림(없으면 현재 목록)에 없는 모델 (provider별).
   const snapshots = (preferences?.modelSnapshots ?? {}) as Record<string, string[]>;
@@ -356,23 +391,9 @@ export function ModelSelectDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-4xl h-[80vh] max-h-[85vh] flex flex-col overflow-hidden bg-[#1a1a1a] border-[#333] text-white">
         <DialogHeader className="shrink-0">
-          <div className="flex items-center justify-between gap-2">
-            <DialogTitle className="text-xl font-semibold">
-              Select Model
-            </DialogTitle>
-            <Button
-              variant="outline"
-              size="sm"
-              data-testid="model-refresh-all"
-              title="모델 목록 새로고침 (커스텀 provider)"
-              onClick={() => void refreshAllProviders()}
-              disabled={refreshing}
-              className="bg-[#2a2a2a] border-[#333] text-zinc-200 hover:bg-[#333]"
-            >
-              <RefreshCw className={`h-4 w-4 mr-1 ${refreshing ? 'animate-spin' : ''}`} />
-              새로고침
-            </Button>
-          </div>
+          <DialogTitle className="text-xl font-semibold">
+            Select Model
+          </DialogTitle>
           {missingCurrent && (
             <div data-testid="model-removed-warning" className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
               사용 중인 모델 {missingCurrent} 이(가) 제공 중지되었습니다. 다른 모델을 선택하세요.
@@ -446,6 +467,30 @@ export function ModelSelectDialog({
                           API
                         </Badge>
                       )}
+                      <>
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          data-testid={`model-refresh-${provider.id}`}
+                          data-provider-id={provider.id}
+                          onClick={() => void refreshProvider(provider.id)}
+                          className="inline-flex items-center justify-center rounded border border-[#333] bg-[#2a2a2a] px-1.5 py-0.5 text-xs text-zinc-300 hover:bg-[#333] cursor-pointer"
+                          title="이 provider 모델 새로고침"
+                        >
+                          <RefreshCw className={`h-3 w-3 ${refreshingProvider === provider.id ? 'animate-spin' : ''}`} />
+                        </span>
+                        <span className="sr-only" data-testid="model-refresh-provider" data-provider-id={provider.id} onClick={() => void refreshProvider(provider.id)}>
+                          refresh
+                        </span>
+                        <span className="sr-only" data-testid="model-refresh" data-provider-id={provider.id} onClick={() => void refreshProvider(provider.id)}>
+                          refresh
+                        </span>
+                        {lastRefreshByProvider[provider.id] && (
+                          <span className="text-xs font-normal text-zinc-500">
+                            마지막 로드: {new Date(lastRefreshByProvider[provider.id] as number).toLocaleString()}
+                          </span>
+                        )}
+                      </>
                     </h3>
                     <div className="grid gap-2 pl-4">
                       {provider.models.map((model) => {

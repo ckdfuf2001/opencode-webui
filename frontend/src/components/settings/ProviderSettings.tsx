@@ -5,7 +5,7 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
 import { Badge } from '@/components/ui/badge'
-import { Loader2, Key, Check, X, Plus, Trash2 } from 'lucide-react'
+import { Loader2, Key, Check, X, Plus, Trash2, Pencil } from 'lucide-react'
 import { providerCredentialsApi, getProviders, invalidateProvidersCache, type Provider } from '@/api/providers'
 import { settingsApi } from '@/api/settings'
 import { waitForOpencodeHealthy } from '@/lib/opencodeHealth'
@@ -50,6 +50,7 @@ export function ProviderSettings() {
   const [apiKey, setApiKey] = useState('')
   const [showApiKey, setShowApiKey] = useState(false)
   const [addDialogOpen, setAddDialogOpen] = useState(false)
+  const [editingProvider, setEditingProvider] = useState<{ id: string; name?: string; npm?: string; baseURL?: string; models?: Record<string, { name?: string }> } | null>(null)
   const [pendingRemoval, setPendingRemoval] = useState<string | null>(null)
   const queryClient = useQueryClient()
 
@@ -235,7 +236,7 @@ export function ProviderSettings() {
             Manage API keys for AI providers. Keys are stored securely in your workspace.
           </p>
         </div>
-        <Button onClick={() => setAddDialogOpen(true)}>
+        <Button onClick={() => { setEditingProvider(null); setAddDialogOpen(true) }}>
           <Plus className="h-4 w-4 mr-2" />
           Add Provider
         </Button>
@@ -302,6 +303,26 @@ export function ProviderSettings() {
                       </CardDescription>
                     </div>
                     <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void (async () => {
+                          const cfg = await settingsApi.getDefaultOpenCodeConfig()
+                          const entry = (cfg?.content?.provider as Record<string, { name?: string; npm?: string; options?: { baseURL?: string }; models?: Record<string, { name?: string }> }> | undefined)?.[provider.id]
+                          setEditingProvider({
+                            id: provider.id,
+                            name: entry?.name || provider.name,
+                            npm: entry?.npm || provider.npm,
+                            baseURL: entry?.options?.baseURL || provider.baseURL,
+                            models: entry?.models,
+                          })
+                          setAddDialogOpen(true)
+                        })()}
+                        title="Edit provider"
+                      >
+                        <Pencil className="h-4 w-4 mr-1" />
+                        Edit
+                      </Button>
                       <Button
                         size="sm"
                         variant={hasKey ? 'outline' : 'default'}
@@ -396,7 +417,11 @@ export function ProviderSettings() {
         </DialogContent>
       </Dialog>
 
-      <AddProviderDialog open={addDialogOpen} onOpenChange={setAddDialogOpen} />
+      <AddProviderDialog
+        open={addDialogOpen}
+        onOpenChange={(o) => { if (!o) setEditingProvider(null); setAddDialogOpen(o) }}
+        editProvider={editingProvider}
+      />
     </div>
   )
 }

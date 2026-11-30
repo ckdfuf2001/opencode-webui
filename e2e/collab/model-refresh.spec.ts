@@ -87,7 +87,7 @@ test.describe('model refresh', () => {
             (r) => r.url().includes('/f1stub/models/refresh') && r.request().method() === 'POST',
             { timeout: 60000 },
           ),
-          dialog.getByTestId('model-refresh-all').click({ timeout: 10000 }),
+          dialog.getByTestId('model-refresh-f1stub').click({ timeout: 10000 }),
         ])
         expect(resp.ok(), 'refresh 200').toBe(true)
       };
