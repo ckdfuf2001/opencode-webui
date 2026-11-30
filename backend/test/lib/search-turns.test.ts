@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildTurnTreeText, groupExportTurns, groupSearchHits, groupTurnItems, isResponseHit, sliceTurnRows } from '@opencode-webui/shared/lib/searchTurns'
+import { buildTurnTreeText, groupExportTurns, groupSearchHits, groupTurnItems, idsInRangeWithTurns, isResponseHit, sliceTurnRows } from '@opencode-webui/shared/lib/searchTurns'
 
 /**
  * F1-2: 검색 결과 턴 그룹화 (user → 다음 user, 세션별) + "응답에서 일치" 판정.
@@ -43,6 +43,20 @@ describe('isResponseHit', () => {
     expect(isResponseHit({ sessionId: 's', messageId: 'a', role: 'assistant' })).toBe(true)
     expect(isResponseHit({ sessionId: 's', messageId: 'u', role: 'user' })).toBe(false)
     expect(isResponseHit({ sessionId: 's', messageId: 'x' })).toBe(false)
+  })
+})
+
+describe('idsInRangeWithTurns', () => {
+  const ids = ['u1', 'a1', 'a2', 'u2', 'a3']
+  const roles = ['user', 'assistant', 'assistant', 'user', 'assistant']
+  it('끝 지점이 사용자면 그 턴의 답변까지 포함한다', () => {
+    expect(idsInRangeWithTurns(ids, roles, 0, 3)).toEqual(['u1', 'a1', 'a2', 'u2', 'a3'])
+  })
+  it('시작 지점이 AI면 속한 턴의 사용자부터 포함한다', () => {
+    expect(idsInRangeWithTurns(ids, roles, 1, 2)).toEqual(['u1', 'a1', 'a2'])
+  })
+  it('양 끝이 AI면 양쪽 턴을 모두 포함한다', () => {
+    expect(idsInRangeWithTurns(ids, roles, 1, 4)).toEqual(['u1', 'a1', 'a2', 'u2', 'a3'])
   })
 })
 

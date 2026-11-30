@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import type { MessageListItem } from '@/hooks/useOpenCode'
 import { searchMessages, reindexMessages, expandMessage, type MessageSearchHit, type MessageExpandRow } from '@/api/search'
 import { toggleTurn } from '@/lib/turnSelection'
-import { groupSearchHits, groupTurnItems, sliceTurnRows } from '@opencode-webui/shared/lib/searchTurns'
+import { groupSearchHits, groupTurnItems, idsInRangeWithTurns, sliceTurnRows } from '@opencode-webui/shared/lib/searchTurns'
 import { SelectedExportButtons } from '@/components/session/SelectedExportButtons'
 import { formatChatTime } from '@/lib/chatTime'
 
@@ -204,10 +204,13 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
       setRangeStart(id)
       return
     }
-    const [from, to] = a <= b ? [a, b] : [b, a]
+    const roles = needle.length === 0
+      ? entryItems.map((m) => m.role as string | undefined)
+      : searchItems.map((h) => h.role as string | undefined)
+    const ids = idsInRangeWithTurns(visibleIds, roles, a, b)
     setSelectedIds((prev) => {
       const next = new Set(prev)
-      for (let i = from; i <= to; i++) next.add(visibleIds[i]!)
+      for (const id of ids) next.add(id)
       return next
     })
     setRangeStart(null)
@@ -470,6 +473,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                                   created={row.ts}
                                   onCheck={() => toggleSelect(row.messageId)}
                                   onMove={() => onJump(row.messageId)}
+                                  onOpen={() => handleRowClick(row.messageId)}
                                 />
                               ))
                             : <div className="px-2 py-1 text-xs text-muted-foreground">{loading ? '전체 불러오는 중…' : 'AI 답변이 없습니다'}</div>
@@ -480,6 +484,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                             created={lastReply.ts}
                             onCheck={() => toggleSelect(lastReply.messageId)}
                             onMove={() => onJump(lastReply.messageId)}
+                            onOpen={() => handleRowClick(lastReply.messageId)}
                           />
                         ) : (
                           <div className="px-2 py-1 text-xs text-muted-foreground">{loading ? '전체 불러오는 중…' : 'AI 답변이 없습니다'}</div>
@@ -511,6 +516,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                     selectedIds={selectedIds}
                     onCheckMessage={(id) => toggleSelect(id)}
                     onMoveMessage={(id) => onJump(id)}
+                    onOpenMessage={(id) => handleRowClick(id)}
                     detailOpen={detailTurnKey === g.key}
                     detailLoading={detailLoadingKey === g.key}
                     detailRows={detailCache.current.get(g.key) ?? null}
@@ -628,11 +634,23 @@ function Row({ isUser, meta, extra, checked, active = false, testId, turnKey, on
   )
 }
 
-function MessageBlock({ row, checked, created, onCheck, onMove }: { row: MessageExpandRow; checked: boolean; created?: number; onCheck: () => void; onMove?: () => void }) {
+function MessageBlock({ row, checked, created, onCheck, onMove, onOpen }: { row: MessageExpandRow; checked: boolean; created?: number; onCheck: () => void; onMove?: () => void; onOpen?: () => void }) {
   const isUser = row.role === 'user'
   const text = (row.text ?? '').trim()
   const card = (
-    <div className="rounded-md bg-muted/40 px-3 py-2">
+    <div
+      role={onOpen ? 'button' : undefined}
+      tabIndex={onOpen ? 0 : undefined}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (!onOpen || e.target !== e.currentTarget) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onOpen()
+        }
+      }}
+      className={cx('rounded-md bg-muted/40 px-3 py-2', onOpen && 'cursor-pointer hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring')}
+    >
       <div className="mb-1 flex items-center gap-2 text-xs">
         <input
           type="checkbox"
@@ -665,7 +683,7 @@ function MessageBlock({ row, checked, created, onCheck, onMove }: { row: Message
   return card
 }
 
-function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, lastId, selectedIds, onCheckMessage, onMoveMessage, detailOpen, detailLoading, detailRows, checked, rangeStart, onCheck, onToggleExpand, onToggleDetail, onJump }: {
+function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, lastId, selectedIds, onCheckMessage, onMoveMessage, onOpenMessage, detailOpen, detailLoading, detailRows, checked, rangeStart, onCheck, onToggleExpand, onToggleDetail, onJump }: {
   turnKey: string
   userText: string
   created: number
@@ -676,6 +694,7 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, las
   selectedIds: Set<string>
   onCheckMessage: (id: string) => void
   onMoveMessage: (id: string) => void
+  onOpenMessage: (id: string) => void
   detailOpen: boolean
   detailLoading: boolean
   detailRows: MessageExpandRow[] | null
@@ -711,7 +730,19 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, las
 
       {expanded && (
         <div className="ml-4 mt-2 space-y-2 border-l-2 border-border pl-4" data-testid="jump-turn-last">
-          <div className="rounded-md bg-muted/40 px-3 py-2">
+          <div
+            role={lastId ? 'button' : undefined}
+            tabIndex={lastId ? 0 : undefined}
+            onClick={lastId ? () => onOpenMessage(lastId) : undefined}
+            onKeyDown={(e) => {
+              if (!lastId || e.target !== e.currentTarget) return
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                onOpenMessage(lastId)
+              }
+            }}
+            className={cx('rounded-md bg-muted/40 px-3 py-2', lastId && 'cursor-pointer hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring')}
+          >
             <div className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
               {lastId && (
                 <input
@@ -762,6 +793,7 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, las
               created={row.ts}
               onCheck={() => onCheckMessage(row.messageId)}
               onMove={() => onMoveMessage(row.messageId)}
+              onOpen={() => onOpenMessage(row.messageId)}
             />
           ))}
         </div>

@@ -1377,3 +1377,18 @@
   `MessageBlock`과 검색 모드의 `AI · 마지막 답변` 본문에 `trim()`을 적용해
   맨 위 공백을 제거한다. 내용이 공백뿐이면 `내용 없음`/`아직 답변이 없습니다`를 보여준다.
 - 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
+
+## D100 범위 선택 끝 포함과 AI 답변 선택 (2026-11-30)
+- 결정(1): 범위 선택이 끝 행만 더하고 끝 사용자 턴의 답변을 놓쳤다. 공용
+  `idsInRangeWithTurns(ids, roles, from, to)`를 추가해 양 끝이 사용자면 그 턴
+  전체를, AI면 속한 턴의 사용자부터 끝까지 포함한다. 역방향 선택도 정렬된
+  순서로 같은 결과를 낸다.
+- 결정(2): `handleRowClick`이 이 헬퍼를 사용한다. 턴 단위 범위 선택
+  (`handleTurnRowClick`)도 기존처럼 턴 전체를 유지한다.
+- 결정(3): AI 답변 카드(`MessageBlock`)와 검색 모드의 `AI · 마지막 답변` 카드를
+  클릭 가능하게 만들어 범위 선택의 시작/끝 지점으로 쓸 수 있게 했다. 체크박스·
+  `이동` 버튼은 `stopPropagation`으로 카드 클릭과 분리된다.
+- red 원문: `TypeError: (0 , idsInRangeWithTurns) is not a function` —
+  `test/lib/search-turns.test.ts` 3건 실패(11 passed, 3 failed).
+- 검증: 해당 테스트 14건 green, frontend tsc clean, eslint 0 problems,
+  encoding strict clean.
