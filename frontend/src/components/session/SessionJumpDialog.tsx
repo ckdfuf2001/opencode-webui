@@ -646,18 +646,26 @@ function JumpRow({ no, role, preview, created, checked, rangeStart, nested = fal
         ) : null}
         {allOpen ? (
           allRows && allRows.length > 0 ? (
-            <div className="space-y-2" data-testid="jump-entry-all">
-              {allRows.map((row) => (
-                <div key={row.messageId}>
-                  <div className="text-[10px] text-muted-foreground mb-0.5">
-                    {row.role === 'user' ? 'You' : 'Asst'} #{row.turnIndex ?? ''}
+            <div className="max-h-72 overflow-y-auto space-y-1.5 pr-1" data-testid="jump-entry-all">
+              {allRows.map((row, ri) => {
+                const isUser = row.role === 'user'
+                const last = ri === allRows.length - 1
+                return (
+                  <div
+                    key={row.messageId}
+                    className={`p-2 rounded text-xs ${isUser ? 'bg-accent border border-input' : 'ml-4 bg-muted/30 border-l border-input pl-3'}`}
+                  >
+                    <div className="flex gap-2 text-[10px] text-muted-foreground mb-1">
+                      <span>{isUser ? 'You' : `${last ? '└' : '├'} Asst`}</span>
+                      <span>#{row.turnIndex ?? ''}</span>
+                    </div>
+                    <div className="whitespace-pre-wrap break-words">{row.text || '(empty)'}</div>
                   </div>
-                  <div className="whitespace-pre-wrap break-words text-foreground">{row.text || '(empty)'}</div>
-                </div>
-              ))}
+                )
+              })}
             </div>
           ) : (
-            <div>{allLoading ? '불러오는 중…' : '(empty)'}</div>
+            <div className="p-2 rounded bg-muted/30 text-muted-foreground">{allLoading ? '불러오는 중…' : '(empty)'}</div>
           )
         ) : (
           <div className={full ? 'max-h-24 overflow-y-auto whitespace-pre-wrap break-words' : 'line-clamp-2'}>
