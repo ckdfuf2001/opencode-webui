@@ -362,7 +362,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
           )}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2">
           {(entryLoading || searchLoading || entryFetching || searchFetching) && searchItems.length === 0 && entryItems.length === 0 && (
             <StatusLine><InlineSpinner /> 전체 불러오는 중…{total > 0 ? ` (${total})` : ''}</StatusLine>
           )}
@@ -381,7 +381,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                 if (!g.user) {
                   const m = g.replies[0]!
                   return (
-                    <div key={m.id} className="border-b border-border/60 py-1 last:border-b-0">
+                    <div key={m.id} className="rounded-md border border-border/60 p-1">
                       <Row
                         isUser={m.role === 'user'}
                         meta={formatChatTime(m.created)}
@@ -407,7 +407,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                 const allOpen = entryAllIds.has(userId)
 
                 return (
-                  <div key={g.key} data-testid="jump-entry-turn" data-turn-key={g.key} className="border-b border-border/60 py-1 last:border-b-0">
+                  <div key={g.key} data-testid="jump-entry-turn" data-turn-key={g.key} className="rounded-md border border-border/60 p-1">
                     <Row
                       isUser
                       meta={formatChatTime(g.user.created)}
@@ -454,9 +454,16 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                     </Row>
 
                     {expanded && allOpen && (
-                      <div className="ml-3 mt-1 max-h-72 space-y-2 overflow-y-auto pr-1" data-testid="jump-entry-all">
+                      <div className="ml-4 mt-2 max-h-72 space-y-2 overflow-y-auto border-l-2 border-border pl-4 pr-1" data-testid="jump-entry-all">
                         {rows && rows.length > 0
-                          ? rows.map((row) => <MessageBlock key={row.messageId} row={row} />)
+                          ? rows.map((row) => (
+                              <MessageBlock
+                                key={row.messageId}
+                                row={row}
+                                checked={selectedIds.has(row.messageId)}
+                                onCheck={() => toggleSelect(row.messageId)}
+                              />
+                            ))
                           : <div className="px-2 py-1 text-xs text-muted-foreground">{loading ? '전체 불러오는 중…' : EMPTY_TEXT}</div>}
                       </div>
                     )}
@@ -481,6 +488,9 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                     respOnly={respOnly}
                     expanded={expandedTurnKey === g.key}
                     lastText={last?.text ?? null}
+                    lastId={last?.messageId}
+                    selectedIds={selectedIds}
+                    onCheckMessage={(id) => toggleSelect(id)}
                     detailOpen={detailTurnKey === g.key}
                     detailLoading={detailLoadingKey === g.key}
                     detailRows={detailCache.current.get(g.key) ?? null}
@@ -598,28 +608,41 @@ function Row({ isUser, meta, extra, checked, active = false, testId, turnKey, on
   )
 }
 
-function MessageBlock({ row }: { row: MessageExpandRow }) {
+function MessageBlock({ row, checked, onCheck }: { row: MessageExpandRow; checked: boolean; onCheck: () => void }) {
   const isUser = row.role === 'user'
   const card = (
     <div className="rounded-md bg-muted/40 px-3 py-2">
-      <div className={cx('mb-0.5 text-xs', isUser ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground')}>
-        {isUser ? '사용자' : 'AI'}
+      <div className="mb-1 flex items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={onCheck}
+          onClick={(e) => e.stopPropagation()}
+          aria-label={isUser ? '사용자 메시지 선택' : 'AI 답변 선택'}
+          className="h-3.5 w-3.5 shrink-0 accent-primary"
+        />
+        <span className={cx(isUser ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground')}>
+          {isUser ? '사용자' : 'AI'}
+        </span>
       </div>
       <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
         {row.text || <span className="text-muted-foreground">{EMPTY_TEXT}</span>}
       </div>
     </div>
   )
-  return isUser ? card : <div className="ml-3 border-l-2 border-border pl-3">{card}</div>
+  return isUser ? card : <div className="ml-4 border-l-2 border-border pl-4">{card}</div>
 }
 
-function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, detailOpen, detailLoading, detailRows, checked, rangeStart, onCheck, onToggleExpand, onToggleDetail, onJump }: {
+function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, lastId, selectedIds, onCheckMessage, detailOpen, detailLoading, detailRows, checked, rangeStart, onCheck, onToggleExpand, onToggleDetail, onJump }: {
   turnKey: string
   userText: string
   created: number
   respOnly: boolean
   expanded: boolean
   lastText: string | null
+  lastId?: string
+  selectedIds: Set<string>
+  onCheckMessage: (id: string) => void
   detailOpen: boolean
   detailLoading: boolean
   detailRows: MessageExpandRow[] | null
@@ -631,7 +654,7 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
   onJump: () => void
 }) {
   return (
-    <div className="border-b border-border/60 py-1 last:border-b-0">
+    <div className="rounded-md border border-border/60 p-1">
       <Row
         isUser
         testId="jump-turn-row"
@@ -654,9 +677,21 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
       </Row>
 
       {expanded && (
-        <div className="ml-3 mt-1 space-y-2 border-l-2 border-border pl-3" data-testid="jump-turn-last">
+        <div className="ml-4 mt-2 space-y-2 border-l-2 border-border pl-4" data-testid="jump-turn-last">
           <div className="rounded-md bg-muted/40 px-3 py-2">
-            <div className="mb-0.5 text-xs font-medium text-muted-foreground">AI · 마지막 답변</div>
+            <div className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+              {lastId && (
+                <input
+                  type="checkbox"
+                  checked={selectedIds.has(lastId)}
+                  onChange={() => onCheckMessage(lastId)}
+                  onClick={(e) => e.stopPropagation()}
+                  aria-label="AI 답변 선택"
+                  className="h-3.5 w-3.5 shrink-0 accent-primary"
+                />
+              )}
+              AI · 마지막 답변
+            </div>
             <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
               {lastText || <span className="text-muted-foreground">아직 답변이 없습니다</span>}
             </div>
@@ -674,8 +709,15 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
       )}
 
       {expanded && detailOpen && (
-        <div className="ml-3 mt-2 max-h-64 space-y-2 overflow-y-auto pr-1" data-testid="jump-turn-detail">
-          {(detailRows ?? []).map((row) => <MessageBlock key={row.messageId} row={row} />)}
+        <div className="ml-4 mt-2 max-h-64 space-y-2 overflow-y-auto border-l-2 border-border pl-4 pr-1" data-testid="jump-turn-detail">
+          {(detailRows ?? []).map((row) => (
+            <MessageBlock
+              key={row.messageId}
+              row={row}
+              checked={selectedIds.has(row.messageId)}
+              onCheck={() => onCheckMessage(row.messageId)}
+            />
+          ))}
         </div>
       )}
     </div>
