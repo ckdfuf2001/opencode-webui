@@ -630,6 +630,7 @@ function Row({ isUser, meta, extra, checked, active = false, testId, turnKey, on
 
 function MessageBlock({ row, checked, created, onCheck, onMove }: { row: MessageExpandRow; checked: boolean; created?: number; onCheck: () => void; onMove?: () => void }) {
   const isUser = row.role === 'user'
+  const text = (row.text ?? '').trim()
   const card = (
     <div className="rounded-md bg-muted/40 px-3 py-2">
       <div className="mb-1 flex items-center gap-2 text-xs">
@@ -657,7 +658,7 @@ function MessageBlock({ row, checked, created, onCheck, onMove }: { row: Message
         )}
       </div>
       <div className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words pr-1 text-sm leading-relaxed">
-        {row.text || <span className="text-muted-foreground">{EMPTY_TEXT}</span>}
+        {text || <span className="text-muted-foreground">{EMPTY_TEXT}</span>}
       </div>
     </div>
   )
@@ -736,7 +737,7 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, las
               )}
             </div>
             <div className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words pr-1 text-sm leading-relaxed">
-              {lastText || <span className="text-muted-foreground">아직 답변이 없습니다</span>}
+              {lastText?.trim() || <span className="text-muted-foreground">아직 답변이 없습니다</span>}
             </div>
           </div>
           <button

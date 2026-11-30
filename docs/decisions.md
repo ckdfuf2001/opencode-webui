@@ -1371,3 +1371,9 @@
 - 결정(3): D95의 `h-24` 고정 높이를 `max-h-24`로 바꿔 짧은 답변은 짧게 보이고,
   긴 답변만 카드 안에서 스크롤된다.
 - 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
+
+## D99 AI 답변 앞 공백 제거 (2026-11-30)
+- 결정(1): AI 답변 본문이 앞줄 개행으로 시작해 카드마다 빈 줄이 보였다.
+  `MessageBlock`과 검색 모드의 `AI · 마지막 답변` 본문에 `trim()`을 적용해
+  맨 위 공백을 제거한다. 내용이 공백뿐이면 `내용 없음`/`아직 답변이 없습니다`를 보여준다.
+- 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
