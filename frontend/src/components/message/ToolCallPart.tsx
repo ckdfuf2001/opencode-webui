@@ -6,6 +6,8 @@ import { detectFileReferences } from '@/lib/fileReferences'
 import { useDragClickGuard } from '@/lib/useDragClickGuard'
 import { copyTextToClipboard } from '@/lib/clipboard'
 import { Copy } from 'lucide-react'
+import { showToast } from '@/lib/toast'
+import { bashTimeoutMs } from '@opencode-webui/shared/lib/bashTimeouts'
 
 function CopyButton({ content, title, className = "" }: { content: string; title: string; className?: string }) {
   const handleCopy = async (e?: React.MouseEvent) => {
@@ -67,6 +69,8 @@ interface ToolCallPartProps {
   directory?: string
   /** B0-6: opencode idle인데 running으로 남은 고아 part — "종료됨 · 응답 없음" 표시. */
   orphaned?: boolean
+  /** B1: 고아 이유. timeout이면 "타임아웃 실패"로 표시한다. */
+  orphanReason?: string
 }
 
 function ClickableJson({ json, onFileClick }: { json: unknown; onFileClick?: (filePath: string) => void }) {
@@ -109,7 +113,7 @@ function ClickableJson({ json, onFileClick }: { json: unknown; onFileClick?: (fi
   return <pre className="bg-accent p-2 rounded text-xs overflow-x-auto">{parts}</pre>
 }
 
-export function ToolCallPart({ part, onFileClick, directory, orphaned }: ToolCallPartProps) {
+export function ToolCallPart({ part, onFileClick, directory, orphaned, orphanReason }: ToolCallPartProps) {
   const { preferences } = useSettings()
   const { userBashCommands } = useUserBash()
   // 툴 출력을 클릭하면 접히는데, 드래그로 텍스트를 선택하고 손을 떼도
@@ -134,17 +138,65 @@ export function ToolCallPart({ part, onFileClick, directory, orphaned }: ToolCal
       return [1000, 3000, 5000, 10000, 60000].includes(v) ? v : 1000
     } catch { return 1000 }
   })
-  // 표시용 타임아웃: 미지정 120000(opencode 기본 2분과 동일), 상한 600000(opencode 최대 10분).
-  // 실제 kill은 opencode가 하고, 실패 시 MessageThread 감시자가 턴을 중단한다.
-  const ptyTimeoutMs = (() => {
-    const t = (part.state.input as Record<string, unknown>)?.timeout as number | undefined
-    if (typeof t === 'number' && t > 0) return Math.min(t, 600000)
-    return 120000
-  })()
+  // B1: 감시자와 같은 shared 상수를 쓴다 (숫자 중복 금지).
+  const rawTimeout = (part.state.input as Record<string, unknown>)?.timeout as number | null | undefined
+  const ptyTimeoutMs = bashTimeoutMs(rawTimeout ?? null)
+  const isBashRunning = part.tool === 'bash' && part.state.status === 'running'
+  const isTimeoutOrphan = showOrphaned && orphanReason === 'timeout'
+  const bashStart = (part.state as unknown as { time?: { start?: number } }).time?.start ?? 0
+  const partId = (part as unknown as { id?: string }).id ?? ''
+  const [cardVisible, setCardVisible] = useState(false)
+  const [clockMs, setClockMs] = useState(() => Date.now())
+  const elapsedSec = bashStart > 0 ? Math.max(0, Math.floor((clockMs - bashStart) / 1000)) : 0
+  const overLimit = elapsedSec * 1000 >= ptyTimeoutMs
 
   useEffect(() => {
     try { localStorage.setItem('ptyIntervalMs', String(ptyIntervalMs)) } catch {}
   }, [ptyIntervalMs])
+
+  // D29 해석: 서버 폴링이 아니라 화면 시계다. running + 보일 때만 1초 tick,
+  // 상태 변경/언마운트/화면 이탈 시 정리한다.
+  useEffect(() => {
+    if (!isBashRunning) {
+      setCardVisible(false)
+      return
+    }
+    const el = containerRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setCardVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => setCardVisible(entries.some((e) => e.isIntersecting)),
+      { threshold: 0.01 },
+    )
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+    }
+  }, [isBashRunning])
+
+  useEffect(() => {
+    if (!isBashRunning || !cardVisible) return
+    setClockMs(Date.now())
+    const id = setInterval(() => setClockMs(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [isBashRunning, cardVisible])
+
+  useEffect(() => {
+    if (!isTimeoutOrphan) return
+    const key = `bash-timeout-toast:${partId}`
+    try {
+      if (localStorage.getItem(key)) return
+      localStorage.setItem(key, '1')
+    } catch {
+      void 0
+    }
+    showToast.error(
+      `bash가 제한 시간(${Math.round(ptyTimeoutMs / 1000)}s)을 넘겨 중단했습니다. 백그라운드로 띄운 프로세스는 남아 있을 수 있습니다.`,
+      { duration: 6000 },
+    )
+  }, [isTimeoutOrphan, ptyTimeoutMs, partId])
 
   // PTY streaming for bash while running: only when expanded to save connection.
   // SSE off면 PTY 스트림도 열지 않는다 — metadata.output 폴링 동기화만으로 갱신.
@@ -310,7 +362,9 @@ export function ToolCallPart({ part, onFileClick, directory, orphaned }: ToolCal
         onClick={() => setExpanded(!expanded)}
         className="w-full px-4 py-2 bg-card hover:bg-card-hover text-left flex items-center gap-2 text-sm min-w-0"
       >
-        <span className={showOrphaned ? 'text-zinc-500' : getStatusColor()}>{showOrphaned ? '○' : getStatusIcon()}</span>
+        <span className={isTimeoutOrphan ? 'text-red-400' : showOrphaned ? 'text-zinc-500' : getStatusColor()}>
+          {isTimeoutOrphan ? '✗' : showOrphaned ? '○' : getStatusIcon()}
+        </span>
         <span className="font-medium">{part.tool}</span>
         {previewText && isFileTool ? (
           <span
@@ -328,8 +382,10 @@ export function ToolCallPart({ part, onFileClick, directory, orphaned }: ToolCal
         ) : previewText ? (
           <span className="text-zinc-400 text-xs truncate">{previewText}</span>
         ) : null}
-        <span className="text-muted-foreground text-xs ml-auto">
-          {showOrphaned ? '(종료됨 · 응답 없음)' : `(${part.state.status})`}
+        <span data-testid={isTimeoutOrphan ? 'bash-timeout-failed' : undefined} className={`text-xs ml-auto ${isTimeoutOrphan ? 'text-red-400 font-medium' : 'text-muted-foreground'}`}>
+          {isTimeoutOrphan
+            ? `타임아웃 실패 (${Math.round(ptyTimeoutMs / 1000)}s 초과로 중단됨)`
+            : showOrphaned ? '(종료됨 · 응답 없음)' : `(${part.state.status})`}
         </span>
       </button>
 
@@ -341,16 +397,22 @@ export function ToolCallPart({ part, onFileClick, directory, orphaned }: ToolCal
         >
           {part.state.status === 'running' && (
             (part.tool === 'bash' || part.tool === 'shell' || part.tool === 'terminal') ? (
-              <div className="rounded border border-yellow-500/20 bg-black/50 p-2">
+              <div className={`rounded border bg-black/50 p-2 ${isTimeoutOrphan ? 'border-red-500/40' : 'border-yellow-500/20'}`}>
                 {showOrphaned && (
-                  <div className="text-[11px] text-zinc-400 mb-1">
-                    종료됨 · 응답 없음 — 세션은 idle인데 이 작업이 running으로 남아 있습니다 (opencode 재시작·kill 잔재).
+                  <div className={`text-[11px] mb-1 ${isTimeoutOrphan ? 'text-red-400' : 'text-zinc-400'}`}>
+                    {isTimeoutOrphan
+                      ? `타임아웃 실패 — 제한 시간(${Math.round(ptyTimeoutMs / 1000)}s)을 넘겨 세션 턴을 중단했습니다. 백그라운드 프로세스는 남아 있을 수 있습니다.`
+                      : '종료됨 · 응답 없음 — 세션은 idle인데 이 작업이 running으로 남아 있습니다 (opencode 재시작·kill 잔재).'}
                   </div>
                 )}
-                <div className="text-[11px] text-yellow-400 mb-1 flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1"><span className="animate-pulse">●</span> Streaming{(part.state.input as Record<string, unknown>)?.command ? ` — ${(part.state.input as Record<string, unknown>).command as string}` : ""}</span>
+                <div className={`text-[11px] mb-1 flex items-center justify-between gap-2 ${overLimit && !showOrphaned ? 'text-red-400' : 'text-yellow-400'}`}>
+                  <span className="flex items-center gap-1">
+                    <span className="animate-pulse">●</span>
+                    {overLimit && !showOrphaned ? '시간 초과 — 중단 중…' : 'Streaming'}
+                    {(part.state.input as Record<string, unknown>)?.command ? ` — ${(part.state.input as Record<string, unknown>).command as string}` : ""}
+                  </span>
                   <div className="flex items-center gap-1">
-                    <span className="text-[10px] text-zinc-400">{ptyTimeoutMs === 0 ? '∞' : `${Math.round(ptyTimeoutMs/1000)}s`} timeout</span>
+                    <span data-testid="bash-elapsed" className="text-[10px] text-zinc-400">{elapsedSec}s / {Math.round(ptyTimeoutMs / 1000)}s</span>
                     <select
                       value={ptyIntervalMs}
                       onChange={(e) => setPtyIntervalMs(Number(e.target.value))}

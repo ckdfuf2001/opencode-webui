@@ -700,6 +700,10 @@ export function SessionDetail() {
     () => dbStatuses?.find((s) => s.sessionId === sessionId)?.orphanParts ?? [],
     [dbStatuses, sessionId],
   );
+  const orphanReasons = useMemo(
+    () => dbStatuses?.find((s) => s.sessionId === sessionId)?.orphanReasons ?? {},
+    [dbStatuses, sessionId],
+  );
   // 세션 리스트 배지와 동일한 기준: 이 세션 또는 하위 세션이 busy 면 Working.
   const descendantBusy = !!sessionId && dbStatuses?.some(
     (s) => s.status === "busy" && descendantIDs.includes(s.sessionId),
@@ -1805,6 +1809,7 @@ if (results.length > 0) {
                 onOpenCommandHistory={() => setCommandsOpen(true)}
                 actionsDisabled={false}
                 orphanPartIds={orphanPartIds}
+                orphanReasons={orphanReasons}
               />
               </ErrorBoundary>
             )}

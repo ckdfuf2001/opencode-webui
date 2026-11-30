@@ -119,6 +119,8 @@ interface MessageThreadProps {
   actionsDisabled?: boolean
   /** B0-6: opencode idle인데 running으로 남은 고아 part id (상태 폴러 값). */
   orphanPartIds?: string[]
+  /** B1: partId → orphan 이유(timeout 등). */
+  orphanReasons?: Record<string, string>
 }
 
 export const isMessageStreaming = (msg: MessageWithParts): boolean => {
@@ -131,7 +133,7 @@ const isMessageThinking = (msg: MessageWithParts): boolean => {
   return msg.parts.length === 0 && isMessageStreaming(msg)
 }
 
-export const MessageThread = memo(function MessageThread({ messages, onFileClick, onEditMessage, onTruncate, onDelete, hiddenAfterID, onCancelEdit, highlightedMessageID, directory, repoRoot, reposRootAbs, isLoading, sessionID, invocations, onOpenCommandHistory, opcodeUrl, actionsDisabled, orphanPartIds }: MessageThreadProps) {
+export const MessageThread = memo(function MessageThread({ messages, onFileClick, onEditMessage, onTruncate, onDelete, hiddenAfterID, onCancelEdit, highlightedMessageID, directory, repoRoot, reposRootAbs, isLoading, sessionID, invocations, onOpenCommandHistory, opcodeUrl, actionsDisabled, orphanPartIds, orphanReasons }: MessageThreadProps) {
   // 윈도우는 SessionDetail이 단일 소유 (WINDOW_SIZE/windowStart).
   // 여기서 이중으로 자르면 "Show earlier"가 동작 안 하고 스크롤이 튄다.
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -172,9 +174,9 @@ export const MessageThread = memo(function MessageThread({ messages, onFileClick
   // 툴 호출이 시작된 뒤에는 고정된 앞부분(텍스트·완료 파트)과 실행 중 툴 상태(스피너 없음)를 보여준다.
   const { preferences } = useSettings()
   const sseOn = preferences?.sseStreaming ?? false
-  // bash 고착 감시·토스트는 백단 bash-watchdog(10s)이 전담한다.
-  // (opencode 기본 2분·최대 10분 + grace 30s, opencode idle 확인 후 강제 idle+orphan+abort)
-  // 프론트는 orphan 배지 표시만 한다.
+  // bash 시간 초과 감시·턴 abort는 백단 bash-watchdog(5s)이 전담한다.
+  // (기본 120s·최대 600s + grace 5s, opencode 상태 무관하게 idle+orphan+abort)
+  // 프론트는 orphan 배지/경과 표시와 1회 토스트만 담당한다.
   void opcodeUrl
   if (!messages) {
     return (
@@ -363,6 +365,7 @@ export const MessageThread = memo(function MessageThread({ messages, onFileClick
                             invocation={msg.info.role === 'user' ? invocations?.get(msg.info.id) : undefined}
                             onCommandClick={onOpenCommandHistory}
                             orphaned={!!orphanPartIds?.includes((part as { id?: string }).id ?? '')}
+                            orphanReason={orphanReasons?.[(part as { id?: string }).id ?? '']}
                           />
                         </div>
                       )
