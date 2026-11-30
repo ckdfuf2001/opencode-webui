@@ -338,7 +338,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose() }}>
       <DialogContent
-        className="max-w-lg max-h-[80vh] flex flex-col"
+        className="max-w-2xl max-h-[85vh] flex flex-col"
         onCloseAutoFocus={(e) => e.preventDefault()}
       >
         <DialogTitle>Search / Go to message{total != null && total > 0 ? ` (${total})` : ''}</DialogTitle>
@@ -549,9 +549,9 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
       data-testid="jump-turn-row"
       data-turn-key={turnKey}
       onClick={onToggleExpand}
-      className={`w-full text-left px-2 py-1.5 rounded-md hover:bg-accent cursor-pointer ${checked ? 'bg-primary/5 ring-1 ring-primary/30' : ''} ${rangeStart ? 'ring-1 ring-primary/60 bg-primary/10' : ''}`}
+      className={`w-full text-left px-3 py-2 rounded-md hover:bg-accent cursor-pointer ${checked ? 'bg-primary/5 ring-1 ring-primary/30' : ''} ${rangeStart ? 'ring-1 ring-primary/60 bg-primary/10' : ''}`}
     >
-      <div className="flex items-baseline gap-2">
+      <div className="flex items-center gap-2">
         <input
           type="checkbox"
           checked={checked}
@@ -560,8 +560,14 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
           className="h-3.5 w-3.5 shrink-0 accent-primary"
           title="선택"
         />
-        <span className="text-[10px] font-medium w-14 shrink-0 text-blue-500">You</span>
-        <span className="text-xs truncate flex-1">{userText || '(empty)'}</span>
+        <span className="text-[10px] font-medium shrink-0 text-blue-500">You</span>
+        {respOnly && (
+          <span className="text-[10px] rounded bg-amber-500/15 text-amber-500 px-1 shrink-0" title="검색어가 응답에만 있어 속한 턴을 보여줍니다">응답에서 일치</span>
+        )}
+        <span className="flex-1 min-w-0" />
+        {created ? (
+          <span className="text-[10px] text-muted-foreground shrink-0">{formatChatTime(created)}</span>
+        ) : null}
         <button
           type="button"
           data-testid="jump-row-move"
@@ -571,15 +577,8 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
         >
           이동
         </button>
-        {respOnly && (
-          <span className="text-[10px] rounded bg-amber-500/15 text-amber-500 px-1 shrink-0" title="검색어가 응답에만 있어 속한 턴을 보여줍니다">응답에서 일치</span>
-        )}
-        {created ? (
-          <span className="text-[10px] text-muted-foreground shrink-0">
-            {formatChatTime(created)}
-          </span>
-        ) : null}
       </div>
+      <div className="mt-1 pl-6 text-xs text-muted-foreground line-clamp-2">{userText || '(empty)'}</div>
       {expanded && (
         <div className="mt-1.5 ml-6 rounded bg-muted/30 p-2 text-xs" data-testid="jump-turn-last">
           {lastText ? (
@@ -633,35 +632,38 @@ function JumpRow({ no, role, preview, created, checked, rangeStart, nested = fal
   return (
     <div
       onClick={onRowClick}
-      className={`w-full text-left px-2 py-1.5 rounded-md hover:bg-accent flex items-baseline gap-2 cursor-pointer ${checked ? 'bg-primary/5 ring-1 ring-primary/30' : ''} ${rangeStart ? 'ring-1 ring-primary/60 bg-primary/10' : ''}`}
+      className={`w-full text-left px-3 py-2 rounded-md hover:bg-accent cursor-pointer ${checked ? 'bg-primary/5 ring-1 ring-primary/30' : ''} ${rangeStart ? 'ring-1 ring-primary/60 bg-primary/10' : ''}`}
     >
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={onCheck}
-        onClick={(e) => e.stopPropagation()}
-        className="h-3.5 w-3.5 shrink-0 accent-primary"
-        title="선택"
-      />
-      <span className="text-[10px] font-mono text-muted-foreground w-8 shrink-0">#{no}</span>
-      <span className={`text-[10px] font-medium w-14 shrink-0 ${role === 'user' ? 'text-blue-500' : 'text-muted-foreground'}`}>
-        {nested ? (last ? '└ Asst' : '├ Asst') : role === 'user' ? 'You' : 'Asst'}
-      </span>
-      <span className={`text-xs flex-1 ${full ? 'whitespace-pre-wrap break-words' : 'truncate'}`}>{preview}</span>
-      <button
-        type="button"
-        data-testid="jump-row-move"
-        onClick={(e) => { e.stopPropagation(); onJump() }}
-        className="text-[10px] px-1.5 py-0.5 rounded border border-input hover:bg-accent text-muted-foreground shrink-0"
-        title="이 메시지로 이동"
-      >
-        이동
-      </button>
-      {created ? (
-        <span className="text-[10px] text-muted-foreground shrink-0">
-          {formatChatTime(created)}
+      <div className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={onCheck}
+          onClick={(e) => e.stopPropagation()}
+          className="h-3.5 w-3.5 shrink-0 accent-primary"
+          title="선택"
+        />
+        <span className="text-[10px] font-mono text-muted-foreground w-8 shrink-0">#{no}</span>
+        <span className={`text-[10px] font-medium shrink-0 ${role === 'user' ? 'text-blue-500' : 'text-muted-foreground'}`}>
+          {nested ? (last ? '└ Asst' : '├ Asst') : role === 'user' ? 'You' : 'Asst'}
         </span>
-      ) : null}
+        <span className="flex-1 min-w-0" />
+        {created ? (
+          <span className="text-[10px] text-muted-foreground shrink-0">{formatChatTime(created)}</span>
+        ) : null}
+        <button
+          type="button"
+          data-testid="jump-row-move"
+          onClick={(e) => { e.stopPropagation(); onJump() }}
+          className="text-[10px] px-1.5 py-0.5 rounded border border-input hover:bg-accent text-muted-foreground shrink-0"
+          title="이 메시지로 이동"
+        >
+          이동
+        </button>
+      </div>
+      <div className={`mt-1 pl-10 text-xs text-muted-foreground ${full ? 'max-h-24 overflow-y-auto whitespace-pre-wrap break-words' : 'line-clamp-2'}`}>
+        {preview || '(empty)'}
+      </div>
     </div>
   )
 }
