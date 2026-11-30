@@ -1350,3 +1350,14 @@
 - 결정(2): 검색 모드의 `AI · 마지막 답변` 카드도 같은 높이/스크롤을 적용한다.
   전체 불러오기와 상세 목록의 세로선·체크박스·선택 동작은 그대로 유지한다.
 - 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
+
+## D96 단일 답변 버튼 은닉과 출력 포맷 원복 (2026-11-30)
+- 결정(1): AI 답변이 1개면 마지막 답변이 곧 전체이므로 `전체 불러오기` 버튼을
+  숨긴다. 로딩 중이거나 답변이 2개 이상일 때만 버튼을 보여준다.
+- 결정(2): D83에서 `sessionExport.ts`까지 턴 트리로 바꾼 것을 되돌린다.
+  md/txt/html/pdf 출력은 원래 화면처럼 메시지별 섹션(`You`/모델명 + 시간 + 본문)을
+  납작하게 나열한다. 검색/이동 화면의 트리 표시는 그대로 유지한다.
+- 결정(3): 공용 `groupExportTurns`/`buildTurnTreeText`는 검색 화면의 Recalls
+  블록에서 계속 사용하므로 삭제하지 않는다. PDF용 `<script>` 닫는 태그는 문자열
+  분리로 표현해 eslint 경고도 제거했다.
+- 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
