@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Database } from 'bun:sqlite'
-import { listPartOrphansBySession, listSessionStatus, setSessionCancelled, clearSessionCancelled } from '../db/session-status-queries'
+import { listPartOrphansBySession, listPartOrphanReasonsBySession, listSessionStatus, setSessionCancelled, clearSessionCancelled } from '../db/session-status-queries'
 import { logger } from '../utils/logger'
 
 export function createSessionStatusRoutes(db: Database) {
@@ -12,10 +12,12 @@ export function createSessionStatusRoutes(db: Database) {
   app.get('/', (c) => {
     try {
       const orphans = listPartOrphansBySession(db)
+      const reasons = listPartOrphanReasonsBySession(db)
       return c.json(
         listSessionStatus(db).map((row) => ({
           ...row,
           orphanParts: orphans.get(row.sessionId) ?? [],
+          orphanReasons: reasons.get(row.sessionId) ?? {},
         })),
       )
     } catch (error) {

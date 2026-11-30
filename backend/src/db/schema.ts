@@ -222,6 +222,7 @@ export function initializeDatabase(dbPath: string = './data/opencode.db'): Datab
       part_id TEXT NOT NULL,
       tool TEXT NOT NULL DEFAULT '',
       command TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
       observed_at INTEGER NOT NULL,
       PRIMARY KEY (session_id, part_id)
     );

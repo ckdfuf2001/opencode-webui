@@ -463,6 +463,16 @@ export function runMigrations(db: Database): void {
       logger.debug('exposed_commands migration skip:', e)
     }
 
+    // B1: timeout으로 강제 중단한 orphan 에 reason 을 남긴다.
+    try {
+      const cols = db.prepare('PRAGMA table_info(reconcile_orphans)').all() as { name: string }[]
+      if (cols.length > 0 && !cols.some((c) => c.name === 'reason')) {
+        db.run("ALTER TABLE reconcile_orphans ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
+      }
+    } catch (e) {
+      logger.debug('reconcile_orphans reason migration skip:', e)
+    }
+
     logger.info('Database migrations completed successfully')
   } catch (error) {
     logger.error('Failed to run database migrations:', error)

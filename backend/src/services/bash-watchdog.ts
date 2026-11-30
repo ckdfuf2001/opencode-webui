@@ -7,35 +7,29 @@ import { ensureServerAuth } from './opencode-auth'
 import { sweepAbortTracked } from './proxy-turn-end'
 import { listRunningBashDetails, type RunningBashDetail } from './session-message-db'
 import { logger } from '../utils/logger'
+import { BASH_GRACE_MS, bashTimeoutMs } from '@opencode-webui/shared/lib/bashTimeouts'
+
+export {
+  BASH_DEFAULT_TIMEOUT_MS,
+  BASH_MAX_TIMEOUT_MS,
+  BASH_GRACE_MS,
+  bashTimeoutMs,
+} from '@opencode-webui/shared/lib/bashTimeouts'
 
 /**
- * 백단 bash-watchdog: opencode가 bash를 kill했는데 우리 세션이 계속
- * busy(스피너)로 남는 고착을 백단에서 끝낸다. 프론트(MessageThread 20s
- * 토스트)는 표시만 하고 kill하지 않는다.
+ * B1: bash part가 timeout+grace를 넘겨 running이면 opencode 상태와 무관하게
+ * 세션 턴을 abort하고 우리 DB를 정리한다. opencode API에는 tool 단위 kill이
+ * 없으므로 세션 전체 abort가 유일한 방법이다(문서화된 비용).
  *
- * - 10s 전역 타이머 1개. 세션별 타이머 없음. unref + 종료 시 정리.
- * - 후보 = 우리 DB busy 행 (우리만 대기 중인데 opencode는 끝난 경우).
- * - opencode busy 여부는 직접 fetch(/session/status?directory= + 전역)로
- *   판정한다. 폴러 스냅샷(turn-verdict) unknown 함정에 걸리지 않게 한다.
- * - opencode idle + bash part가 input.timeout(기본 120s, 상한 600s)+grace(30s)를
- *   넘겨도 running이면 고착으로 보고: 우리 DB idle + orphan 표시 + in-flight abort.
- * - opencode 데이터는 읽기만 한다. opencode DB에는 쓰지 않는다(readonly open).
- * - 의존성 주입 구조 — vitest 단위 테스트용.
+ * - 5s 전역 타이머 1개, 세션별 타이머 없음. unref + 종료 시 정리.
+ * - 승인 대기 중인 세션은 제외.
+ * - partId별 abort 기록으로 같은 part에 POST를 두 번 보내지 않는다.
+ * - abort 성패와 무관하게 markPartOrphan/idle/abortInFlight/sweep는 반드시 수행.
  */
-
-export const BASH_DEFAULT_TIMEOUT_MS = 120_000
-export const BASH_MAX_TIMEOUT_MS = 600_000
-export const BASH_GRACE_MS = 30_000
-const WATCHDOG_INTERVAL_MS = 10_000
-/** opencode fetch 실패 시 unknown으로 보고 손대지 않는다. */
-const FETCH_TIMEOUT_MS = 5_000
+const WATCHDOG_INTERVAL_MS = 5_000
+const ABORT_TIMEOUT_MS = 5_000
 
 export interface BashWatchdogPart extends RunningBashDetail {}
-
-export function bashTimeoutMs(rawTimeout: number | null): number {
-  const t = typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : BASH_DEFAULT_TIMEOUT_MS
-  return Math.min(t, BASH_MAX_TIMEOUT_MS)
-}
 
 export function bashStartAt(p: RunningBashDetail): number {
   if (typeof p.rawStart === 'number' && p.rawStart > 0) return p.rawStart
@@ -43,7 +37,7 @@ export function bashStartAt(p: RunningBashDetail): number {
   return p.timeUpdated
 }
 
-/** 만료됐는데도 running이면 true. nowMs는 테스트용(기본 Date.now()). */
+/** timeout+grace를 넘겼으면 true. nowMs는 테스트용(기본 Date.now()). */
 export function isBashTimedOut(p: RunningBashDetail, nowMs?: number): boolean {
   const now = nowMs ?? Date.now()
   const start = bashStartAt(p)
@@ -53,12 +47,11 @@ export function isBashTimedOut(p: RunningBashDetail, nowMs?: number): boolean {
 
 export interface BashWatchdogDeps {
   listBusySessions(): Array<{ sessionId: string; directory: string; pendingPermissions: number }>
-  /** true=opencode가 아직 busy, false=idle. 실패 시 throw → unknown으로 스킵. */
-  fetchOpencodeBusy(sessionId: string, directory: string): Promise<boolean>
   listBashParts(): Promise<BashWatchdogPart[]> | BashWatchdogPart[]
   markIdle(sessionId: string): void
-  markOrphan(p: BashWatchdogPart): void
+  markOrphan(p: BashWatchdogPart, reason: string): void
   abortInFlight(sessionId: string): void
+  abortPart(sessionId: string, partId: string): Promise<boolean>
   logInfo(message: string): void
   logWarn(message: string): void
   now(): number
@@ -72,6 +65,7 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
   const intervalMs = opts.intervalMs ?? WATCHDOG_INTERVAL_MS
   let timer: ReturnType<typeof setInterval> | null = null
   let running = false
+  const abortedParts = new Set<string>()
 
   async function runOnce(): Promise<string[]> {
     if (running) return []
@@ -86,11 +80,13 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
       } catch {
         return cleared
       }
-      if (parts.length === 0) {
-        // bash 고착이 아니면 손대지 않는다 — 일반 busy/idle 정리는
-        // session-status poller + reconcile sweep이 맡는다.
-        return cleared
+      if (parts.length === 0) return cleared
+
+      const activeKeys = new Set(parts.map((p) => `${p.sessionId}/${p.partId}`))
+      for (const key of [...abortedParts]) {
+        if (!activeKeys.has(key)) abortedParts.delete(key)
       }
+
       const bySession = new Map<string, BashWatchdogPart[]>()
       for (const p of parts) {
         const list = bySession.get(p.sessionId) ?? []
@@ -99,35 +95,48 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
       }
       const now = deps.now()
       for (const row of busy) {
-        // 승인 대기 중이면 사용자가 답해야 하는 정상 대기 — 강제 종료 금지.
         if ((row.pendingPermissions ?? 0) > 0) continue
         const sessParts = bySession.get(row.sessionId)
         if (!sessParts || sessParts.length === 0) continue
-        // 전부 만료된 것만 고착 후보. 하나라도 정상 실행 중이면 스킵.
         const timedOut = sessParts.filter((p) => isBashTimedOut(p, now))
         if (timedOut.length === 0) continue
-        let opencodeBusy: boolean
-        try {
-          opencodeBusy = await deps.fetchOpencodeBusy(row.sessionId, row.directory)
-        } catch {
-          continue // unknown — 응답 부재를 idle로 보지 않는다
+
+        const fresh = timedOut.filter((p) => !abortedParts.has(`${row.sessionId}/${p.partId}`))
+        if (fresh.length === 0) continue
+        let abortOk = true
+        for (const p of fresh) {
+          const key = `${row.sessionId}/${p.partId}`
+          abortedParts.add(key)
+          let ok = false
+          try {
+            ok = await deps.abortPart(row.sessionId, p.partId)
+          } catch {
+            ok = false
+          }
+          if (!ok) abortOk = false
+          const elapsedSec = Math.max(0, Math.round((now - bashStartAt(p)) / 1000))
+          const limitSec = Math.round(bashTimeoutMs(p.rawTimeout) / 1000)
+          try {
+            deps.logInfo(
+              `[bash-watchdog] timeout abort sid=${row.sessionId} part=${p.partId} elapsed=${elapsedSec}s limit=${limitSec}s abort=${ok ? 'ok' : 'fail'}`,
+            )
+          } catch {}
         }
-        if (opencodeBusy) continue
-        // opencode는 idle인데 만료된 bash가 running으로 남음 → 고착 확정.
+
         try {
           deps.markIdle(row.sessionId)
         } catch {}
         for (const p of timedOut) {
           try {
-            deps.markOrphan(p)
+            deps.markOrphan(p, 'timeout')
           } catch {}
         }
         try {
           deps.abortInFlight(row.sessionId)
         } catch {}
         try {
-          deps.logInfo(
-            `[bash-watchdog] session=${row.sessionId} cleared parts=[${timedOut.map((p) => p.partId).join(',')}] tool=bash overdue=${Math.round((now - Math.min(...timedOut.map((p) => bashStartAt(p)))) / 1000)}s`,
+          deps.logWarn(
+            `[bash-watchdog] timeout cleanup sid=${row.sessionId} parts=[${timedOut.map((p) => p.partId).join(',')}] abort=${abortOk ? 'ok' : 'fail'}`,
           )
         } catch {}
         cleared.push(row.sessionId)
@@ -150,6 +159,7 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
   function stop(): void {
     if (timer) clearInterval(timer)
     timer = null
+    abortedParts.clear()
   }
 
   return { runOnce, start, stop }
@@ -159,77 +169,62 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
 
 let watchdog: ReturnType<typeof createBashWatchdog> | null = null
 
-async function fetchBusySet(url: string): Promise<Set<string>> {
-  const res = await fetch(url, {
-    headers: ensureServerAuth({}) as Record<string, string>,
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-  })
-  if (!res.ok) throw new Error(`session/status ${res.status}`)
-  const map = (await res.json()) as Record<string, { type?: string }>
-  const out = new Set<string>()
-  if (map && typeof map === 'object' && !Array.isArray(map)) {
-    for (const [sid, info] of Object.entries(map)) {
-      if (info?.type === 'busy') out.add(sid)
-    }
-  }
-  return out
-}
-
-async function fetchOpencodeBusyDirect(sessionId: string, directory: string): Promise<boolean> {
+async function abortPartAtOpencode(sessionId: string, directory: string, partId: string): Promise<boolean> {
   const baseUrl = opencodeServerManager.getUrl()
-  // 디렉터리 인스턴스 + 전역 둘 다 확인한다. 어느 한쪽이라도 busy면 busy.
-  // 둘 다 실패하면 throw → unknown으로 스킵한다. 실패를 빈 집합으로
-  // 오인하지 않는다 (fetchBusySessionIds는 실패 시 []를 돌려줘 busy를
-  // idle로 오판할 수 있어 직접 fetch한다).
-  const dirUrl = `${baseUrl}/session/status?directory=${encodeURIComponent(directory)}`
-  const globalUrl = `${baseUrl}/session/status`
-  const results = await Promise.allSettled([fetchBusySet(dirUrl), fetchBusySet(globalUrl)])
-  let ok = false
-  for (const r of results) {
-    if (r.status !== 'fulfilled') continue
-    ok = true
-    if (r.value.has(sessionId)) return true
+  const qs = directory ? `?directory=${encodeURIComponent(directory)}` : ''
+  const url = `${baseUrl}/session/${encodeURIComponent(sessionId)}/abort${qs}`
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: ensureServerAuth({}) as Record<string, string>,
+      signal: AbortSignal.timeout(ABORT_TIMEOUT_MS),
+    })
+    void partId
+    return res.ok
+  } catch {
+    return false
   }
-  if (!ok) throw new Error('opencode status unreachable')
-  return false
 }
 
 export function startBashWatchdog(db: Database): void {
   if (watchdog) return
-  watchdog = createBashWatchdog(
-    {
-      listBusySessions: () =>
-        listBusySessionStatus(db).map((r) => ({
-          sessionId: r.sessionId,
-          directory: resolveLiveDirectory(db, r.directory, r.repoId),
-          pendingPermissions: r.pendingPermissions ?? 0,
-        })),
-      fetchOpencodeBusy: (sid, dir) => fetchOpencodeBusyDirect(sid, dir),
-      listBashParts: () => listRunningBashDetails(),
-      markIdle: (sid) => markSessionStatusIdle(db, sid, Date.now()),
-      markOrphan: (p) =>
-        markPartOrphan(db, {
-          sessionId: p.sessionId,
-          messageId: p.messageId,
-          partId: p.partId,
-          tool: p.tool,
-          command: p.command,
-        }),
-      abortInFlight: (sid) => {
-        try {
-          abortQueueInFlight(sid)
-        } catch {}
-        try {
-          sweepAbortTracked(sid)
-        } catch {}
-      },
-      logInfo: (msg) => logger.info(msg),
-      logWarn: (msg) => logger.warn(msg),
-      now: () => Date.now(),
+  watchdog = createBashWatchdog({
+    listBusySessions: () =>
+      listBusySessionStatus(db).map((r) => ({
+        sessionId: r.sessionId,
+        directory: resolveLiveDirectory(db, r.directory, r.repoId),
+        pendingPermissions: r.pendingPermissions ?? 0,
+      })),
+    listBashParts: () => listRunningBashDetails(),
+    markIdle: (sid) => markSessionStatusIdle(db, sid, Date.now()),
+    markOrphan: (p, reason) =>
+      markPartOrphan(db, {
+        sessionId: p.sessionId,
+        messageId: p.messageId,
+        partId: p.partId,
+        tool: p.tool,
+        command: p.command,
+        reason,
+      }),
+    abortInFlight: (sid) => {
+      try {
+        abortQueueInFlight(sid)
+      } catch {}
+      try {
+        sweepAbortTracked(sid)
+      } catch {}
     },
-  )
+    abortPart: (sid, partId) => {
+      const row = listBusySessionStatus(db).find((r) => r.sessionId === sid)
+      const directory = row ? resolveLiveDirectory(db, row.directory, row.repoId) : ''
+      return abortPartAtOpencode(sid, directory, partId)
+    },
+    logInfo: (msg) => logger.info(msg),
+    logWarn: (msg) => logger.warn(msg),
+    now: () => Date.now(),
+  })
   watchdog.start()
-  logger.info('Bash watchdog started (10s)')
+  logger.info(`Bash watchdog started (${WATCHDOG_INTERVAL_MS / 1000}s)`)
 }
 
 export function stopBashWatchdog(): void {

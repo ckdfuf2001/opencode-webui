@@ -137,7 +137,7 @@ describe('bash-watchdog timeout abort (B1 red)', () => {
     expect(calls.abortPart).toEqual(['s1/p1'])
     expect(calls.orphan).toEqual(['p1'])
     expect(calls.idle).toEqual(['s1'])
-    expect(calls.warns.some((m) => m.includes('abort=fail'))).toBe(true)
+    expect(calls.infos.some((m) => m.includes('abort=fail'))).toBe(true)
   })
 
   it('승인 대기 중이면 아무것도 하지 않는다', async () => {

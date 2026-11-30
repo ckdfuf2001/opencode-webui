@@ -134,6 +134,7 @@ export interface PartOrphan {
   partId: string
   tool: string
   command: string
+  reason?: string
   observedAt: number
 }
 
@@ -143,10 +144,18 @@ export interface PartOrphan {
  */
 export function markPartOrphan(db: Database, orphan: Omit<PartOrphan, 'observedAt'> & { observedAt?: number }): void {
   db.prepare(
-    `INSERT INTO reconcile_orphans (session_id, message_id, part_id, tool, command, observed_at)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(session_id, part_id) DO UPDATE SET observed_at = excluded.observed_at`,
-  ).run(orphan.sessionId, orphan.messageId, orphan.partId, orphan.tool, orphan.command, orphan.observedAt ?? Date.now())
+    `INSERT INTO reconcile_orphans (session_id, message_id, part_id, tool, command, reason, observed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(session_id, part_id) DO UPDATE SET observed_at = excluded.observed_at, reason = excluded.reason`,
+  ).run(
+    orphan.sessionId,
+    orphan.messageId,
+    orphan.partId,
+    orphan.tool,
+    orphan.command,
+    orphan.reason ?? '',
+    orphan.observedAt ?? Date.now(),
+  )
 }
 
 export function clearPartOrphan(db: Database, sessionId: string, partId: string): void {
@@ -174,6 +183,26 @@ export function listPartOrphansBySession(db: Database): Map<string, string[]> {
     }
   } catch {
     /* 테이블 미생성 DB(구버전)에서는 빈 목록 */
+  }
+  return out
+}
+
+/** 세션별 orphan part 이유 (B1: timeout 표기용). */
+export function listPartOrphanReasonsBySession(db: Database): Map<string, Record<string, string>> {
+  const out = new Map<string, Record<string, string>>()
+  try {
+    const rows = db.prepare('SELECT session_id, part_id, reason FROM reconcile_orphans').all() as Array<{
+      session_id: string
+      part_id: string
+      reason: string | null
+    }>
+    for (const r of rows) {
+      const map = out.get(r.session_id) ?? {}
+      map[r.part_id] = r.reason ?? ''
+      out.set(r.session_id, map)
+    }
+  } catch {
+    /* 구버전 DB(reason 컬럼 없음)에서는 빈 맵 */
   }
   return out
 }
