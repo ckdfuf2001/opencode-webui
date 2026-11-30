@@ -415,7 +415,6 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                 const rows = entryTurnCache.current.get(userId) ?? null
                 const loading = entryLoadingIds.has(userId)
                 const fullUserText = rows?.find((r) => r.messageId === userId)?.text || g.user.preview
-                const lastReply = rows ? [...rows].reverse().find((r) => r.role !== 'user') ?? null : null
                 const allOpen = entryAllIds.has(userId)
                 return (
                   <div key={g.key} data-testid="jump-entry-turn" data-turn-key={g.key}>
@@ -442,47 +441,16 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                         if (!expanded) loadEntryTurn(userId)
                       }}
                       onJump={() => onJump(userId)}
+                      allRows={rows}
+                      allOpen={allOpen}
+                      allLoading={loading}
+                      onToggleAll={expanded ? () => setEntryAllIds((prev) => {
+                        const next = new Set(prev)
+                        if (next.has(userId)) next.delete(userId)
+                        else next.add(userId)
+                        return next
+                      }) : undefined}
                     />
-                    {expanded && (
-                      <div className="ml-6 border-l border-input pl-2 mt-1 space-y-1" data-testid="jump-entry-replies">
-                        <button
-                          type="button"
-                          data-testid="jump-entry-load-all"
-                          onClick={() => setEntryAllIds((prev) => {
-                            const next = new Set(prev)
-                            if (next.has(userId)) next.delete(userId)
-                            else next.add(userId)
-                            return next
-                          })}
-                          className="block text-[11px] px-2 py-0.5 rounded hover:bg-accent text-muted-foreground"
-                        >
-                          ㄴ load all...{rows ? ` (${rows.length})` : ''}
-                        </button>
-                        <div className="px-2 text-[11px] text-muted-foreground" data-testid="jump-entry-last">
-                          ㄴ 마지막 답변 전체
-                          {loading ? (
-                            <div className="mt-0.5">불러오는 중…</div>
-                          ) : lastReply ? (
-                            <div className="mt-0.5 text-xs text-foreground whitespace-pre-wrap break-words">{lastReply.text || '(empty)'}</div>
-                          ) : (
-                            <div className="mt-0.5">아직 응답 없음</div>
-                          )}
-                        </div>
-                        {allOpen && rows && (
-                          <div className="ml-3 border-l border-input pl-2 space-y-1" data-testid="jump-entry-all">
-                            {rows.map((row, ri) => (
-                              <div key={row.messageId} className="text-xs">
-                                <div className="flex gap-1 text-[10px] text-muted-foreground mb-0.5">
-                                  <span>{ri === rows.length - 1 ? '└' : '├'} {row.role === 'user' ? 'You' : 'Asst'}</span>
-                                  <span>#{row.turnIndex ?? ''}</span>
-                                </div>
-                                <div className="whitespace-pre-wrap break-words">{row.text || '(empty)'}</div>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </div>
                 )
               })
@@ -615,7 +583,7 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
   )
 }
 
-function JumpRow({ no, role, preview, created, checked, rangeStart, nested = false, last = false, full = false, onCheck, onRowClick, onJump }: {
+function JumpRow({ no, role, preview, created, checked, rangeStart, nested = false, last = false, full = false, allRows = null, allOpen = false, allLoading = false, onCheck, onRowClick, onJump, onToggleAll }: {
   no: number
   role: string
   preview: string
@@ -625,9 +593,13 @@ function JumpRow({ no, role, preview, created, checked, rangeStart, nested = fal
   nested?: boolean
   last?: boolean
   full?: boolean
+  allRows?: MessageExpandRow[] | null
+  allOpen?: boolean
+  allLoading?: boolean
   onCheck: () => void
   onRowClick: () => void
   onJump: () => void
+  onToggleAll?: () => void
 }) {
   return (
     <div
@@ -661,8 +633,37 @@ function JumpRow({ no, role, preview, created, checked, rangeStart, nested = fal
           이동
         </button>
       </div>
-      <div className={`mt-1 pl-10 text-xs text-muted-foreground ${full ? 'max-h-24 overflow-y-auto whitespace-pre-wrap break-words' : 'line-clamp-2'}`}>
-        {preview || '(empty)'}
+      <div className="mt-1 pl-10 text-xs text-muted-foreground">
+        {onToggleAll ? (
+          <button
+            type="button"
+            data-testid="jump-entry-load-all"
+            onClick={(e) => { e.stopPropagation(); onToggleAll() }}
+            className="mb-1 text-[10px] px-1.5 py-0.5 rounded border border-input hover:bg-accent text-muted-foreground"
+          >
+            {allOpen ? '전체 닫기' : allLoading ? 'load all...' : `load all...${allRows ? ` (${allRows.length})` : ''}`}
+          </button>
+        ) : null}
+        {allOpen ? (
+          allRows && allRows.length > 0 ? (
+            <div className="space-y-2" data-testid="jump-entry-all">
+              {allRows.map((row) => (
+                <div key={row.messageId}>
+                  <div className="text-[10px] text-muted-foreground mb-0.5">
+                    {row.role === 'user' ? 'You' : 'Asst'} #{row.turnIndex ?? ''}
+                  </div>
+                  <div className="whitespace-pre-wrap break-words text-foreground">{row.text || '(empty)'}</div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div>{allLoading ? '불러오는 중…' : '(empty)'}</div>
+          )
+        ) : (
+          <div className={full ? 'max-h-24 overflow-y-auto whitespace-pre-wrap break-words' : 'line-clamp-2'}>
+            {preview || '(empty)'}
+          </div>
+        )}
       </div>
     </div>
   )
