@@ -41,6 +41,27 @@ export function sliceTurnRows<T extends TurnRowLike>(rows: T[], userMessageId: s
   return out
 }
 
+export function idsInRangeWithTurns(
+  ids: string[],
+  roles: (string | undefined)[],
+  from: number,
+  to: number,
+): string[] {
+  const lo = Math.min(from, to)
+  const hi = Math.max(from, to)
+  const indexes = new Set<number>()
+  for (let i = lo; i <= hi; i++) indexes.add(i)
+  for (const boundary of [lo, hi]) {
+    let userIndex = boundary
+    while (userIndex >= 0 && roles[userIndex] !== 'user') userIndex--
+    if (userIndex < 0) continue
+    let end = userIndex + 1
+    while (end < ids.length && roles[end] !== 'user') end++
+    for (let i = userIndex; i < end; i++) indexes.add(i)
+  }
+  return [...indexes].sort((a, b) => a - b).map((i) => ids[i]!).filter(Boolean)
+}
+
 export function groupSearchHits(hits: TurnHitLike[]): TurnGroup[] {
   const groups: TurnGroup[] = []
   let cur: TurnGroup | null = null
