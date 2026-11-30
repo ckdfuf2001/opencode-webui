@@ -1207,3 +1207,32 @@
 - red 원문: `6 failed | 2 passed`. `expected [] to deeply equal ['s1']`
   (abort 0회), `expected false to be true` (grace 30s), `toMatch()` got
   undefined (로그 형식 미구현).
+
+## D84 S1 검색·출력 지연 로딩 (D82 확장, 2026-11-30)
+- D82 확장: D82의 3단계(사용자 행 → 마지막 응답 → 전체)를 검색어가 있는
+  경우에만 쓰던 것을 **기본 목록에도** 적용한다. 두 모드는 하나의 `TurnRow`
+  컴포넌트를 같이 쓴다. 이동은 행 오른쪽 "이동" 버튼으로 옮긴다.
+- 결정(1): 기본 목록은 `GET /list?role=user`를 100개 페이지로만 읽는다.
+  `for(;;)` 전체 로드를 없애고 `useInfiniteQuery` + 끝 표시-element의
+  IntersectionObserver로 다음 페이지를 받는다. 검색도 같은 방식으로 50개
+  페이지로 받고, turnUser id로 묶어 페이지 경계의 중복을 제거한다.
+- 결정(2): `GET /turn?user=<messageId>&mode=last|full` 추가. 턴 경계는
+  shared `searchTurns.ts` 규칙(사용자 → 다음 사용자 직전) 그대로. `last`는
+  마지막 assistant 텍스트만, `full`은 턴 전체 parts를 cap 적용해 읽는다.
+  검색 모드의 1/2단계는 D82 FTS/expand 경로를 유지해 F2 회귀를 지킨다
+  (기본 목록만 새 `/turn`을 쓴다). `/messages/expand`는 검색용으로 남긴다.
+- 결정(3): `POST /by-turns {sessionId,userIds[]}` 추가. 서버가 턴을 메시지
+  id로 풀어 출력용 전체 메시지를 읽는다. `/by-ids`의 200개 제한 대신
+  턴 수 상한 200을 두고, 초과 시 400 + "선택이 너무 많습니다" — 일부만
+  조용히 출력하지 않는다.
+- 결정(4): 사용자 행 체크는 턴 전체 선택. 2단계 전체 안의 assistant
+  메시지별 체크로 일부 선택을 유지하고, 사용자 행은 "일부 선택" 표시를
+  한다. 출력은 턴 전체는 `by-turns`, 낱개는 `by-ids`로 읽어 시간순으로
+  합친다. md/txt/html/pdf/json 포맷은 그대로다.
+- 결정(5): `Download all`은 범위 밖 — 동작을 바꾸지 않고 `console.info`로
+  메시지 수와 heap 사용량만 측정한다. 많이 올리는 것이 확인되면 서버 파일
+  스트리밍을 다음 작업으로 handoff한다.
+- 결정(6): 검증은 라우트 단위 4건(green) + e2e 지연 로딩 1건 + 기존 F2.
+  red 원문: `/list?role=user`, `/turn?mode=last|full`, `/by-turns` 모두
+  `expected 404 to be 200/400` (4 failed).
+
