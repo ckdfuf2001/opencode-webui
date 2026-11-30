@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { API_BASE_URL } from '@/config'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -18,13 +18,14 @@ interface SessionJumpDialogProps {
 
 const ENTRY_PAGE = 100
 const SEARCH_PAGE = 50
+const EMPTY_TEXT = '내용 없음'
+
+const cx = (...classes: (string | false | null | undefined)[]) => classes.filter(Boolean).join(' ')
 
 export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJumpDialogProps) {
   const [q, setQ] = useState('')
   const needle = q.trim()
   const queryClient = useQueryClient()
-  // 다이얼로그는 닫혀도 마운트가 유지돼 observer가 남아 캐시가 안 비워진다.
-  // close 시점에 쿼리를 직접 제거해 전체 로드분을 즉시 반납한다 (진행 중 루프는 signal abort).
   useEffect(() => {
     if (!open) {
       queryClient.removeQueries({ queryKey: ['message-list-all'] })
@@ -32,10 +33,6 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
     }
   }, [open, queryClient])
 
-  // 진입 시 FTS 인덱스를 증분 동기화 (화끈한 전체 rebuild가 아님) 후 목록 조회.
-  // FTS 검색은 동기화 완료 후에만 켠다 — 동시에 쏘면 stale 인덱스로 빗나간다.
-  // 같은 세션 재입장에서는 상태(검색어·목록·선택)를 유지하고, 60초 이내 동기화는 건너뛴다.
-  // 매번 비우고 다시 로딩하면 깜빡이고 느리다.
   const [indexReady, setIndexReady] = useState(false)
   const lastSessionRef = useRef<string | null>(null)
   const lastSyncRef = useRef(0)
@@ -43,9 +40,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
     if (!open || !sessionId) return
     const switched = lastSessionRef.current !== sessionId
     lastSessionRef.current = sessionId
-    if (switched) {
-      setQ('')
-    }
+    if (switched) setQ('')
     const fresh = Date.now() - lastSyncRef.current < 60_000 && !switched
     if (fresh) {
       setIndexReady(true)
@@ -63,8 +58,6 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
     return () => { cancelled = true }
   }, [open, sessionId])
 
-  // 검색어 없음: 전체를 오래된 것부터 미리보기만 자동 로드 (200자 cap, parts 없음).
-  // 검색어 있음: FTS 전체 자동 로드. 닫으면 캐시가 반납되므로 열려 있는 동안만 전체를 들고 있는다.
   const { data: entryAll, isLoading: entryLoading, isFetching: entryFetching } = useQuery({
     queryKey: ['message-list-all', sessionId],
     queryFn: async ({ signal }) => {
@@ -125,11 +118,9 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
   const searchItems = useMemo(() => searchAll?.hits ?? [], [searchAll])
   const total = needle.length === 0 ? entryTotal : (searchAll?.total ?? 0)
 
-  // 리스트 선택: 체크·범위 → 선택 출력 드롭다운 (md/txt/html/pdf/json)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [rangeMode, setRangeMode] = useState(false)
   const [rangeStart, setRangeStart] = useState<string | null>(null)
-  // F1-2: 3단계 펼침 상태 (턴 키 기준). 상세 내용은 턴 단위로 불러와 캐시한다.
   const [expandedTurnKey, setExpandedTurnKey] = useState<string | null>(null)
   const [expandedEntryKeys, setExpandedEntryKeys] = useState<Set<string>>(new Set())
   const [entryLoadingIds, setEntryLoadingIds] = useState<Set<string>>(new Set())
@@ -159,11 +150,10 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
   }, [needle, entryItems, searchItems])
 
   const entryGroups = useMemo(
-    () => groupTurnItems(entryItems.map((m, index) => ({ ...m, index }))),
+    () => groupTurnItems(entryItems.map((m) => ({ ...m }))),
     [entryItems],
   )
 
-  // F1-2: 검색 결과는 턴 단위로 묶어 보여준다 (user → 다음 user).
   const turnGroups = useMemo(
     () => (needle.length === 0 ? [] : groupSearchHits(searchItems)),
     [needle, searchItems],
@@ -183,7 +173,6 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
     return null
   }
 
-  // 체크 토글: user면 다음 user 전까지 턴 단위, assistant는 낱개 (해제도 낱개 가능)
   const toggleSelect = (id: string) => {
     const ids = visibleIds
     const roles =
@@ -225,7 +214,6 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
     setRangeMode(false)
   }
 
-  // F1-2: 턴 단위 선택 토글 (턴 안 메시지 전체를 한 번에).
   const toggleSelectTurn = (key: string): void => {
     const ids = turnOf(key).map((h) => h.messageId).filter(Boolean)
     if (ids.length === 0) return
@@ -272,12 +260,10 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
       setRangeMode(false)
       return
     }
-    // 1단계: 그 턴의 마지막 assistant 응답을 펼친다.
     setDetailTurnKey(null)
     setExpandedTurnKey((prev) => (prev === key ? null : key))
   }
 
-  // F1-2: 2단계 상세 — 턴 전체(도구 호출·중간 응답 포함)를 그때 불러와 캐시한다.
   const loadTurnDetail = async (key: string): Promise<void> => {
     if (detailTurnKey === key) {
       setDetailTurnKey(null)
@@ -294,9 +280,6 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
     try {
       const d = await expandMessage(tu.messageId, 20)
       const sorted = [...d.rows].sort((a, b) => a.turnIndex - b.turnIndex)
-      // 턴 사용자 메시지부터 다음 사용자 전까지가 한 턴이다.
-      // 히트 최소 turnIndex가 아니라 사용자 메시지 기준으로 자른다 —
-      // 검색어가 응답에만 있어도 사용자 행이 상세에 포함된다.
       const startIdx = sorted.findIndex((r) => r.messageId === tu.messageId)
       const from = startIdx >= 0 ? startIdx : 0
       const out: MessageExpandRow[] = []
@@ -308,7 +291,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
       detailCache.current.set(key, out.length > 0 ? out : sorted)
       setDetailTurnKey(key)
     } catch {
-      /* 무시 — 다음 클릭에 재시도 */
+      setDetailLoadingKey(null)
     } finally {
       setDetailLoadingKey(null)
     }
@@ -335,43 +318,41 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
       })
   }
 
+  const statusText = rangeMode
+    ? (rangeStart ? '끝 행을 누르세요' : '시작 행을 누르세요')
+    : selectedIds.size > 0 ? `${selectedIds.size}개 선택됨` : ''
+
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose() }}>
       <DialogContent
-        className="max-w-2xl max-h-[85vh] flex flex-col"
+        className="flex max-h-[80vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[640px]"
         onCloseAutoFocus={(e) => e.preventDefault()}
       >
-        <DialogTitle>메시지 검색 / 이동{total != null && total > 0 ? ` (${total})` : ''}</DialogTitle>
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Search (content · user / assistant)…"
-          autoFocus
-          className="h-9 w-full px-3 rounded-md bg-muted/40 border border-border text-sm focus:border-primary focus:outline-none"
-        />
-        <div className="flex items-center gap-2">
-          {(rangeMode || selectedIds.size > 0) && (
-            <span className="text-xs text-muted-foreground">
-              {rangeMode
-                ? (rangeStart ? '종료 행을 선택하세요' : '시작 행을 선택하세요')
-                : `${selectedIds.size}개 선택됨`}
-            </span>
-          )}
-          <span className="flex-1" />
-          <button
+        <div className="space-y-3 border-b border-border px-5 pb-3 pt-4">
+          <DialogTitle className="text-base font-semibold">
+            메시지 검색 / 이동
+            {total > 0 && <span className="ml-1.5 text-sm font-normal text-muted-foreground">{total}</span>}
+          </DialogTitle>
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="메시지 검색 (내용 · 사용자 / AI)"
+            autoFocus
+            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm placeholder:text-muted-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/40"
+          />
+        </div>
+
+        <div className="flex h-10 items-center gap-1 border-b border-border px-4 text-xs">
+          <span className="min-w-0 flex-1 truncate text-muted-foreground">{statusText}</span>
+          <ToolbarButton
+            active={rangeMode}
+            title="시작 행과 끝 행을 차례로 누르면 그 사이가 선택됩니다"
             onClick={() => { setRangeMode((v) => !v); setRangeStart(null) }}
-            title="행 클릭: 펼치기 · 체크: 선택 · 범위 선택: 시작 행 → 종료 행"
-            className={`rounded-md border px-2 py-1 text-xs ${rangeMode ? 'border-primary bg-primary/10 text-primary' : 'border-input text-muted-foreground hover:bg-accent hover:text-foreground'}`}
           >
-            범위 선택{rangeMode ? (rangeStart ? ' (종료)' : ' (시작)') : ''}
-          </button>
+            {rangeMode ? (rangeStart ? '끝 행 선택 중' : '시작 행 선택 중') : '범위 선택'}
+          </ToolbarButton>
           {selectedIds.size > 0 && (
-            <button
-              onClick={() => setSelectedIds(new Set())}
-              className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              선택 해제
-            </button>
+            <ToolbarButton onClick={() => setSelectedIds(new Set())}>선택 해제</ToolbarButton>
           )}
           {selectedIds.size > 0 && (
             <SelectedExportButtons
@@ -380,41 +361,42 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
             />
           )}
         </div>
-        <div className="overflow-y-auto min-h-0 flex-1 -mx-1 px-1">
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
           {(entryLoading || searchLoading || entryFetching || searchFetching) && searchItems.length === 0 && entryItems.length === 0 && (
-            <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
-              <InlineSpinner /> 전체 불러오는 중…{total > 0 ? ` (${total})` : ''}
-            </div>
+            <StatusLine><InlineSpinner /> 전체 불러오는 중…{total > 0 ? ` (${total})` : ''}</StatusLine>
           )}
           {!indexReady && needle.length > 0 && (
-            <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
-              <InlineSpinner /> 색인 생성 중…
-            </div>
+            <StatusLine><InlineSpinner /> 색인 생성 중…</StatusLine>
           )}
           {!entryLoading && !searchLoading && needle.length === 0 && entryItems.length === 0 && (
-            <div className="py-6 text-center text-xs text-muted-foreground">메시지가 없습니다</div>
+            <StatusLine>메시지가 없습니다</StatusLine>
           )}
           {indexReady && !searchLoading && needle.length > 0 && searchItems.length === 0 && (
-            <div className="py-6 text-center text-xs text-muted-foreground">메시지가 없습니다</div>
+            <StatusLine>메시지가 없습니다</StatusLine>
           )}
+
           {needle.length === 0
             ? entryGroups.map((g) => {
                 if (!g.user) {
                   const m = g.replies[0]!
                   return (
-                    <JumpRow
-                      key={m.id}
-                      role={m.role}
-                      preview={m.preview}
-                      created={m.created}
-                      checked={selectedIds.has(m.id)}
-                      rangeStart={rangeMode && rangeStart === m.id}
-                       onCheck={() => toggleSelect(m.id)}
-                       onRowClick={() => handleRowClick(m.id)}
-                       onJump={() => onJump(m.id)}
-                     />
+                    <div key={m.id} className="border-b border-border/60 py-1 last:border-b-0">
+                      <Row
+                        isUser={m.role === 'user'}
+                        meta={formatChatTime(m.created)}
+                        checked={selectedIds.has(m.id)}
+                        active={rangeMode && rangeStart === m.id}
+                        onCheck={() => toggleSelect(m.id)}
+                        onOpen={() => handleRowClick(m.id)}
+                        onMove={() => onJump(m.id)}
+                      >
+                        <p className="line-clamp-2 break-words">{m.preview || EMPTY_TEXT}</p>
+                      </Row>
+                    </div>
                   )
                 }
+
                 const userId = g.user.id
                 const all = [g.user, ...g.replies]
                 const allChecked = all.length > 0 && all.every((m) => selectedIds.has(m.id))
@@ -423,17 +405,16 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                 const loading = entryLoadingIds.has(userId)
                 const fullUserText = rows?.find((r) => r.messageId === userId)?.text || g.user.preview
                 const allOpen = entryAllIds.has(userId)
+
                 return (
-                  <div key={g.key} data-testid="jump-entry-turn" data-turn-key={g.key}>
-                    <JumpRow
-                      role="user"
-                      preview={fullUserText}
-                      full={expanded}
-                      created={g.user.created}
+                  <div key={g.key} data-testid="jump-entry-turn" data-turn-key={g.key} className="border-b border-border/60 py-1 last:border-b-0">
+                    <Row
+                      isUser
+                      meta={formatChatTime(g.user.created)}
                       checked={allChecked}
-                      rangeStart={rangeMode && rangeStart === userId}
+                      active={rangeMode && rangeStart === userId}
                       onCheck={() => toggleEntryTurn(g.key)}
-                      onRowClick={() => {
+                      onOpen={() => {
                         if (rangeMode) {
                           handleRowClick(userId)
                           return
@@ -446,17 +427,39 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                         })
                         if (!expanded) loadEntryTurn(userId)
                       }}
-                      onJump={() => onJump(userId)}
-                      allRows={rows}
-                      allOpen={allOpen}
-                      allLoading={loading}
-                      onToggleAll={expanded ? () => setEntryAllIds((prev) => {
-                        const next = new Set(prev)
-                        if (next.has(userId)) next.delete(userId)
-                        else next.add(userId)
-                        return next
-                      }) : undefined}
-                    />
+                      onMove={() => onJump(userId)}
+                    >
+                      <p className={expanded ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 break-words'}>
+                        {fullUserText || EMPTY_TEXT}
+                      </p>
+                      {expanded && (
+                        <button
+                          type="button"
+                          data-testid="jump-entry-load-all"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setEntryAllIds((prev) => {
+                              const next = new Set(prev)
+                              if (next.has(userId)) next.delete(userId)
+                              else next.add(userId)
+                              return next
+                            })
+                          }}
+                          className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-input px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          {loading && <InlineSpinner />}
+                          {allOpen ? '전체 접기' : loading ? '전체 불러오는 중…' : `전체 불러오기${rows ? ` (${rows.length})` : ''}`}
+                        </button>
+                      )}
+                    </Row>
+
+                    {expanded && allOpen && (
+                      <div className="ml-3 mt-1 max-h-72 space-y-2 overflow-y-auto pr-1" data-testid="jump-entry-all">
+                        {rows && rows.length > 0
+                          ? rows.map((row) => <MessageBlock key={row.messageId} row={row} />)
+                          : <div className="px-2 py-1 text-xs text-muted-foreground">{loading ? '전체 불러오는 중…' : EMPTY_TEXT}</div>}
+                      </div>
+                    )}
                   </div>
                 )
               })
@@ -465,7 +468,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                 if (hits.length === 0) return null
                 const first = hits[0]!
                 const tu = turnUserOf(g.key)
-                const respOnly = hits.length > 0 && hits.every((h) => h.role !== 'user')
+                const respOnly = hits.every((h) => h.role !== 'user')
                 const last = hits.map((h) => h.turnLast).find((x) => !!x) ?? null
                 const allIds = hits.map((h) => h.messageId)
                 const allChecked = allIds.length > 0 && allIds.every((k) => selectedIds.has(k))
@@ -490,23 +493,14 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
                   />
                 )
               })}
+
           {(entryFetching || searchFetching) && (searchItems.length > 0 || entryItems.length > 0) && (
-            <div className="flex items-center justify-center gap-2 px-2 py-2 text-xs text-muted-foreground">
-              <InlineSpinner /> 불러오는 중… ({Math.max(searchItems.length, entryItems.length)}{total > 0 ? ` / ${total}` : ''})
-            </div>
+            <StatusLine><InlineSpinner /> 불러오는 중… ({Math.max(searchItems.length, entryItems.length)}{total > 0 ? ` / ${total}` : ''})</StatusLine>
           )}
         </div>
       </DialogContent>
     </Dialog>
   )
-}
-
-type BadgeTone = 'user' | 'assistant' | 'warn'
-
-const BADGE_TONE: Record<BadgeTone, string> = {
-  user: 'bg-primary/10 text-primary',
-  assistant: 'bg-muted text-muted-foreground',
-  warn: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
 }
 
 function InlineSpinner() {
@@ -518,13 +512,34 @@ function InlineSpinner() {
   )
 }
 
-interface JumpRowShellProps {
+function StatusLine({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
+      {children}
+    </div>
+  )
+}
+
+function ToolbarButton({ active = false, className, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={cx(
+        'shrink-0 rounded-md px-2 py-1 transition-colors',
+        active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+        className,
+      )}
+    />
+  )
+}
+
+interface RowProps {
+  isUser: boolean
+  meta?: string
+  extra?: ReactNode
   checked: boolean
   active?: boolean
-  badge: { label: string; tone: BadgeTone }
-  extra?: ReactNode
-  meta?: string
-  nested?: boolean
   testId?: string
   turnKey?: string
   onCheck: () => void
@@ -533,58 +548,69 @@ interface JumpRowShellProps {
   children: ReactNode
 }
 
-function JumpRowShell({ checked, active = false, badge, extra, meta, nested = false, testId, turnKey, onCheck, onOpen, onMove, children }: JumpRowShellProps) {
+function Row({ isUser, meta, extra, checked, active = false, testId, turnKey, onCheck, onOpen, onMove, children }: RowProps) {
   return (
-    <div className={nested ? 'ml-5 border-l border-border pl-4' : ''}>
-      <div
-        role="button"
-        tabIndex={0}
-        data-testid={testId}
-        data-turn-key={turnKey}
-        onClick={onOpen}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            onOpen()
-          }
-        }}
-        className={[
-          'rounded-lg border border-transparent px-3 py-2 cursor-pointer transition-colors',
-          'hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          checked ? 'border-primary/40 bg-primary/5' : '',
-          active ? 'ring-1 ring-primary/50' : '',
-        ].join(' ')}
-      >
-        <div className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={checked}
-            onChange={onCheck}
-            onClick={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-            aria-label="선택"
-            className="h-3.5 w-3.5 shrink-0 accent-primary"
-          />
-          <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${BADGE_TONE[badge.tone]}`}>
-            {badge.label}
-          </span>
-          {extra}
-          {meta && <span className="text-xs text-muted-foreground">{meta}</span>}
-          <span className="flex-1" />
-          <button
-            type="button"
-            data-testid="jump-row-move"
-            onClick={(e) => { e.stopPropagation(); onMove() }}
-            onKeyDown={(e) => e.stopPropagation()}
-            className="rounded-md border border-input px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            이동
-          </button>
-        </div>
-        <div className="mt-1 pl-6 text-sm text-foreground/90">{children}</div>
+    <div
+      role="button"
+      tabIndex={0}
+      data-testid={testId}
+      data-turn-key={turnKey}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onOpen()
+        }
+      }}
+      className={cx(
+        'cursor-pointer rounded-md px-2 py-1.5 outline-none transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring',
+        checked && 'bg-primary/5',
+        active && 'ring-1 ring-primary/50',
+      )}
+    >
+      <div className="flex items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={onCheck}
+          onClick={(e) => e.stopPropagation()}
+          aria-label="선택"
+          className="h-3.5 w-3.5 shrink-0 accent-primary"
+        />
+        <span className={cx('shrink-0', isUser ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground')}>
+          {isUser ? '사용자' : 'AI'}
+        </span>
+        {extra}
+        {meta && <span className="shrink-0 text-muted-foreground">{meta}</span>}
+        <span className="flex-1" />
+        <button
+          type="button"
+          data-testid="jump-row-move"
+          onClick={(e) => { e.stopPropagation(); onMove() }}
+          className="shrink-0 rounded border border-input px-2 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+        >
+          이동
+        </button>
+      </div>
+      <div className="mt-1 pl-[22px] text-sm leading-relaxed">{children}</div>
+    </div>
+  )
+}
+
+function MessageBlock({ row }: { row: MessageExpandRow }) {
+  const isUser = row.role === 'user'
+  const card = (
+    <div className="rounded-md bg-muted/40 px-3 py-2">
+      <div className={cx('mb-0.5 text-xs', isUser ? 'font-semibold text-foreground' : 'font-medium text-muted-foreground')}>
+        {isUser ? '사용자' : 'AI'}
+      </div>
+      <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+        {row.text || <span className="text-muted-foreground">{EMPTY_TEXT}</span>}
       </div>
     </div>
   )
+  return isUser ? card : <div className="ml-3 border-l-2 border-border pl-3">{card}</div>
 }
 
 function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, detailOpen, detailLoading, detailRows, checked, rangeStart, onCheck, onToggleExpand, onToggleDetail, onJump }: {
@@ -605,122 +631,53 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
   onJump: () => void
 }) {
   return (
-    <div className="mb-2">
-      <JumpRowShell
+    <div className="border-b border-border/60 py-1 last:border-b-0">
+      <Row
+        isUser
         testId="jump-turn-row"
         turnKey={turnKey}
-        badge={{ label: '질문', tone: 'user' }}
+        meta={created ? formatChatTime(created) : undefined}
         extra={respOnly ? (
-          <span className={`rounded px-1.5 py-0.5 text-xs font-medium ${BADGE_TONE.warn}`} title="검색어가 응답에만 있어 속한 턴을 보여줍니다">
-            응답에서 일치
+          <span className="shrink-0 rounded bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-600 dark:text-amber-400" title="검색어가 답변에만 있어 속한 턴을 보여줍니다">
+            답변에서 일치
           </span>
         ) : undefined}
-        meta={formatChatTime(created)}
         checked={checked}
         active={rangeStart}
         onCheck={onCheck}
         onOpen={onToggleExpand}
         onMove={onJump}
       >
-        <p className={expanded ? 'whitespace-pre-wrap break-words' : 'line-clamp-2'}>
-          {userText || '(빈 메시지)'}
+        <p className={expanded ? 'whitespace-pre-wrap break-words' : 'line-clamp-2 break-words'}>
+          {userText || EMPTY_TEXT}
         </p>
-      </JumpRowShell>
+      </Row>
+
       {expanded && (
-        <div className="ml-5 border-l border-border pl-4 py-2 space-y-2" data-testid="jump-turn-last">
-          <div className="rounded-md bg-muted/40 p-3 text-sm whitespace-pre-wrap break-words">
-            {lastText || <span className="text-muted-foreground">아직 응답이 없습니다</span>}
+        <div className="ml-3 mt-1 space-y-2 border-l-2 border-border pl-3" data-testid="jump-turn-last">
+          <div className="rounded-md bg-muted/40 px-3 py-2">
+            <div className="mb-0.5 text-xs font-medium text-muted-foreground">AI · 마지막 답변</div>
+            <div className="whitespace-pre-wrap break-words text-sm leading-relaxed">
+              {lastText || <span className="text-muted-foreground">아직 답변이 없습니다</span>}
+            </div>
           </div>
           <button
             type="button"
             data-testid="jump-turn-detail-btn"
             onClick={(e) => { e.stopPropagation(); onToggleDetail() }}
-            className="text-xs text-primary hover:underline"
+            className="inline-flex items-center gap-1.5 text-xs text-primary hover:underline"
           >
+            {detailLoading && <InlineSpinner />}
             {detailOpen ? '상세 접기' : detailLoading ? '불러오는 중…' : '상세 보기 (턴 전체)'}
           </button>
         </div>
       )}
+
       {expanded && detailOpen && (
-        <div className="ml-5 border-l border-border pl-4 mt-2 max-h-64 overflow-y-auto rounded-md border border-border bg-background/90 p-3 space-y-2" data-testid="jump-turn-detail">
-          {(detailRows ?? []).map((row) => (
-            <div key={row.messageId} className="rounded-md bg-muted/30 p-2 text-sm">
-              <div className="text-xs text-muted-foreground mb-1">
-                {row.role === 'user' ? '질문' : '답변'} #{row.turnIndex ?? ''}
-              </div>
-              <div className="whitespace-pre-wrap break-words">{row.text || '(빈 메시지)'}</div>
-            </div>
-          ))}
+        <div className="ml-3 mt-2 max-h-64 space-y-2 overflow-y-auto pr-1" data-testid="jump-turn-detail">
+          {(detailRows ?? []).map((row) => <MessageBlock key={row.messageId} row={row} />)}
         </div>
       )}
     </div>
-  )
-}
-
-function JumpRow({ role, preview, created, checked, rangeStart, full = false, allRows = null, allOpen = false, allLoading = false, onCheck, onRowClick, onJump, onToggleAll }: {
-  role: string
-  preview: string
-  created: number
-  checked: boolean
-  rangeStart: boolean
-  full?: boolean
-  allRows?: MessageExpandRow[] | null
-  allOpen?: boolean
-  allLoading?: boolean
-  onCheck: () => void
-  onRowClick: () => void
-  onJump: () => void
-  onToggleAll?: () => void
-}) {
-  const isUser = role === 'user'
-  return (
-    <JumpRowShell
-      badge={{ label: isUser ? '질문' : '답변', tone: isUser ? 'user' : 'assistant' }}
-      meta={formatChatTime(created)}
-      checked={checked}
-      active={rangeStart}
-      onCheck={onCheck}
-      onOpen={onRowClick}
-      onMove={onJump}
-    >
-      {onToggleAll ? (
-        <button
-          type="button"
-          data-testid="jump-entry-load-all"
-          onClick={(e) => { e.stopPropagation(); onToggleAll() }}
-          className="mb-2 inline-flex items-center gap-1.5 rounded-md border border-input px-2 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          {allLoading && <InlineSpinner />}
-          {allOpen ? '전체 닫기' : allLoading ? '전체 불러오는 중…' : `전체 불러오기${allRows ? ` (${allRows.length})` : ''}`}
-        </button>
-      ) : null}
-      {allOpen ? (
-        allRows && allRows.length > 0 ? (
-          <div className="max-h-72 overflow-y-auto space-y-2 pr-1" data-testid="jump-entry-all">
-            {allRows.map((row) => {
-              const card = (
-                <div className="rounded-md border border-border bg-muted/30 p-2 text-sm">
-                  <div className="text-xs text-muted-foreground mb-1">
-                    {row.role === 'user' ? '질문' : '답변'} #{row.turnIndex ?? ''}
-                  </div>
-                  <div className="whitespace-pre-wrap break-words">{row.text || '(빈 메시지)'}</div>
-                </div>
-              )
-              return row.role === 'user'
-                ? <div key={row.messageId}>{card}</div>
-                : <div key={row.messageId} className="ml-5 border-l border-border pl-4">{card}</div>
-            })}
-          </div>
-        ) : (
-          <div className="rounded-md bg-muted/40 p-3 text-sm text-muted-foreground">
-            {allLoading ? '전체 불러오는 중…' : '(빈 메시지)'}
-          </div>
-        )
-      ) : (
-        <p className={full ? 'max-h-24 overflow-y-auto whitespace-pre-wrap break-words' : 'line-clamp-2'}>
-          {preview || '(빈 메시지)'}
-        </p>
-      )}
-    </JumpRowShell>
   )
 }

@@ -80,12 +80,12 @@ test.describe('session jump stages', () => {
         stableHits = n >= 3 ? stableHits + 1 : 0
         return stableHits
       }, { timeout: 90000, intervals: [2000] }).toBeGreaterThanOrEqual(2)
-      await dialog.locator('input[placeholder*="Search"]').fill(QUERY)
+      await dialog.locator('input[placeholder*="메시지 검색"]').fill(QUERY)
       const turnRow = dialog.getByTestId('jump-turn-row').first()
       await expect(turnRow).toBeVisible({ timeout: 30000 })
       // 0단계: 사용자 메시지만 보이고 "응답에서 일치" 배지가 있다.
       await expect(turnRow).toContainText(USER_TEXT, { timeout: 10000 })
-      await expect(turnRow.getByText('응답에서 일치')).toBeVisible({ timeout: 10000 })
+      await expect(turnRow.getByText('답변에서 일치')).toBeVisible({ timeout: 10000 })
       // 상세 전에는 중간 내용이 DOM에 없다.
       await expect(dialog.getByTestId('jump-turn-detail')).toHaveCount(0)
       await expect(dialog.getByText('[tool:glob]', { exact: false })).toHaveCount(0)
