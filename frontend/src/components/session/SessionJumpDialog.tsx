@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import type { MessageListItem } from '@/hooks/useOpenCode'
 import { searchMessages, reindexMessages, expandMessage, type MessageSearchHit, type MessageExpandRow } from '@/api/search'
 import { toggleTurn } from '@/lib/turnSelection'
-import { groupSearchHits } from '@opencode-webui/shared/lib/searchTurns'
+import { groupSearchHits, groupTurnItems } from '@opencode-webui/shared/lib/searchTurns'
 import { SelectedExportButtons } from '@/components/session/SelectedExportButtons'
 import { formatChatTime } from '@/lib/chatTime'
 
@@ -91,7 +91,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
     refetchOnWindowFocus: false,
     retry: false,
   })
-  const entryItems = entryAll?.items ?? []
+  const entryItems = useMemo(() => entryAll?.items ?? [], [entryAll])
   const entryTotal = entryAll?.total ?? 0
 
   const { data: searchAll, isLoading: searchLoading, isFetching: searchFetching } = useQuery({
@@ -122,7 +122,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
     refetchOnWindowFocus: false,
     retry: false,
   })
-  const searchItems = searchAll?.hits ?? []
+  const searchItems = useMemo(() => searchAll?.hits ?? [], [searchAll])
   const total = needle.length === 0 ? entryTotal : (searchAll?.total ?? 0)
 
   // 리스트 선택: 체크·범위 → 선택 출력 드롭다운 (md/txt/html/pdf/json)
@@ -131,6 +131,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
   const [rangeStart, setRangeStart] = useState<string | null>(null)
   // F1-2: 3단계 펼침 상태 (턴 키 기준). 상세 내용은 턴 단위로 불러와 캐시한다.
   const [expandedTurnKey, setExpandedTurnKey] = useState<string | null>(null)
+  const [expandedEntryKey, setExpandedEntryKey] = useState<string | null>(null)
   const [detailTurnKey, setDetailTurnKey] = useState<string | null>(null)
   const [detailLoadingKey, setDetailLoadingKey] = useState<string | null>(null)
   const detailCache = useRef(new Map<string, MessageExpandRow[]>())
@@ -139,6 +140,7 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
     setRangeMode(false)
     setRangeStart(null)
     setExpandedTurnKey(null)
+    setExpandedEntryKey(null)
     setDetailTurnKey(null)
   }, [sessionId])
 
@@ -147,6 +149,11 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
       ? entryItems.map((m) => m.id)
       : searchItems.map((h) => h.messageId)
   }, [needle, entryItems, searchItems])
+
+  const entryGroups = useMemo(
+    () => groupTurnItems(entryItems.map((m, index) => ({ ...m, index }))),
+    [entryItems],
+  )
 
   // F1-2: 검색 결과는 턴 단위로 묶어 보여준다 (user → 다음 user).
   const turnGroups = useMemo(
@@ -221,6 +228,19 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
       const next = new Set(prev)
       if (ids.every((k) => next.has(k))) for (const k of ids) next.delete(k)
       else for (const k of ids) next.add(k)
+      return next
+    })
+  }
+
+  const toggleEntryTurn = (key: string): void => {
+    const group = entryGroups.find((g) => g.key === key)
+    if (!group) return
+    const ids = [group.user, ...group.replies].flatMap((m) => (m ? [m.id] : []))
+    if (ids.length === 0) return
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (ids.every((id) => next.has(id))) for (const id of ids) next.delete(id)
+      else for (const id of ids) next.add(id)
       return next
     })
   }
@@ -344,19 +364,75 @@ export function SessionJumpDialog({ open, onClose, sessionId, onJump }: SessionJ
             <div className="text-xs text-muted-foreground py-6 text-center">No messages found</div>
           )}
           {needle.length === 0
-            ? entryItems.map((m: MessageListItem, i: number) => (
-                <JumpRow
-                  key={m.id}
-                  no={i + 1}
-                  role={m.role}
-                  preview={m.preview}
-                  created={m.created}
-                  checked={selectedIds.has(m.id)}
-                  rangeStart={rangeMode && rangeStart === m.id}
-                  onCheck={() => toggleSelect(m.id)}
-                  onJump={() => handleRowClick(m.id)}
-                />
-              ))
+            ? entryGroups.map((g) => {
+                if (!g.user) {
+                  const m = g.replies[0]!
+                  return (
+                    <JumpRow
+                      key={m.id}
+                      no={m.index + 1}
+                      role={m.role}
+                      preview={m.preview}
+                      created={m.created}
+                      checked={selectedIds.has(m.id)}
+                      rangeStart={rangeMode && rangeStart === m.id}
+                      onCheck={() => toggleSelect(m.id)}
+                      onJump={() => handleRowClick(m.id)}
+                    />
+                  )
+                }
+                const all = [g.user, ...g.replies]
+                const allChecked = all.length > 0 && all.every((m) => selectedIds.has(m.id))
+                const expanded = expandedEntryKey === g.key
+                return (
+                  <div key={g.key} data-testid="jump-entry-turn" data-turn-key={g.key}>
+                    <JumpRow
+                      no={g.user.index + 1}
+                      role="user"
+                      preview={g.user.preview}
+                      created={g.user.created}
+                      checked={allChecked}
+                      rangeStart={rangeMode && rangeStart === g.user.id}
+                      onCheck={() => toggleEntryTurn(g.key)}
+                      onJump={() => {
+                        if (rangeMode) handleRowClick(g.user!.id)
+                        else setExpandedEntryKey((prev) => (prev === g.key ? null : g.key))
+                      }}
+                    />
+                    {expanded && (
+                      <div className="ml-6 border-l border-input pl-2 mt-1" data-testid="jump-entry-replies">
+                        {g.replies.length > 0 ? g.replies.map((m, idx) => (
+                          <JumpRow
+                            key={m.id}
+                            no={m.index + 1}
+                            role={m.role}
+                            preview={m.preview}
+                            created={m.created}
+                            checked={selectedIds.has(m.id)}
+                            rangeStart={rangeMode && rangeStart === m.id}
+                            nested
+                            last={idx === g.replies.length - 1}
+                            onCheck={() => toggleSelect(m.id)}
+                            onJump={() => handleRowClick(m.id)}
+                          />
+                        )) : (
+                          <div className="text-[11px] text-muted-foreground px-2 py-1">아직 응답 없음</div>
+                        )}
+                        <div className="px-2 py-1">
+                          <button
+                            type="button"
+                            data-testid="jump-entry-move"
+                            onClick={() => onJump(g.user!.id)}
+                            className="text-[11px] px-2 py-0.5 rounded border border-input hover:bg-accent text-muted-foreground"
+                          >
+                            이동
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )
+              })
             : searchItems.length === 0 ? null : turnGroups.map((g) => {
                 const hits = turnOf(g.key)
                 if (hits.length === 0) return null
@@ -486,13 +562,15 @@ function TurnRow({ turnKey, userText, created, respOnly, expanded, lastText, det
   )
 }
 
-function JumpRow({ no, role, preview, created, checked, rangeStart, onCheck, onJump }: {
+function JumpRow({ no, role, preview, created, checked, rangeStart, nested = false, last = false, onCheck, onJump }: {
   no: number
   role: string
   preview: string
   created: number
   checked: boolean
   rangeStart: boolean
+  nested?: boolean
+  last?: boolean
   onCheck: () => void
   onJump: () => void
 }) {
@@ -511,7 +589,7 @@ function JumpRow({ no, role, preview, created, checked, rangeStart, onCheck, onJ
       />
       <span className="text-[10px] font-mono text-muted-foreground w-8 shrink-0">#{no}</span>
       <span className={`text-[10px] font-medium w-14 shrink-0 ${role === 'user' ? 'text-blue-500' : 'text-muted-foreground'}`}>
-        {role === 'user' ? 'You' : 'Asst'}
+        {nested ? (last ? '└ Asst' : '├ Asst') : role === 'user' ? 'You' : 'Asst'}
       </span>
       <span className="text-xs truncate flex-1">{preview}</span>
       {created ? (

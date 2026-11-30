@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildTurnTreeText, groupExportTurns, groupSearchHits, isResponseHit } from '@opencode-webui/shared/lib/searchTurns'
+import { buildTurnTreeText, groupExportTurns, groupSearchHits, groupTurnItems, isResponseHit } from '@opencode-webui/shared/lib/searchTurns'
 
 /**
  * F1-2: 검색 결과 턴 그룹화 (user → 다음 user, 세션별) + "응답에서 일치" 판정.
@@ -43,6 +43,29 @@ describe('isResponseHit', () => {
     expect(isResponseHit({ sessionId: 's', messageId: 'a', role: 'assistant' })).toBe(true)
     expect(isResponseHit({ sessionId: 's', messageId: 'u', role: 'user' })).toBe(false)
     expect(isResponseHit({ sessionId: 's', messageId: 'x' })).toBe(false)
+  })
+})
+
+describe('groupTurnItems', () => {
+  it('전체 목록도 사용자 턴 단위로 묶는다', () => {
+    const items = [
+      { id: 'u1', role: 'user', preview: '질문' },
+      { id: 'a1', role: 'assistant', preview: '답변 1' },
+      { id: 'a2', role: 'assistant', preview: '답변 2' },
+      { id: 'u2', role: 'user', preview: '다음 질문' },
+    ]
+    const groups = groupTurnItems(items)
+    expect(groups.map((g) => g.key)).toEqual(['u1', 'u2'])
+    expect(groups[0]!.replies.map((r) => r.id)).toEqual(['a1', 'a2'])
+    expect(groups[1]!.replies).toEqual([])
+  })
+  it('사용자 없는 앞부분은 최상위 행으로 남긴다', () => {
+    const groups = groupTurnItems([
+      { id: 'a0', role: 'assistant', preview: '시작' },
+      { id: 'u1', role: 'user', preview: '질문' },
+    ])
+    expect(groups[0]!.user).toBeNull()
+    expect(groups[0]!.replies.map((r) => r.id)).toEqual(['a0'])
   })
 })
 
