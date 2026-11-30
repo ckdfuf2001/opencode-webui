@@ -22,19 +22,49 @@ import {
 
 export type SelectedExportFormat = 'md' | 'txt' | 'html' | 'pdf' | 'json'
 
-async function fetchSelectedMessages(ids: string[]): Promise<MessageWithParts[]> {
-  const res = await fetch(`${API_BASE_URL}/api/session-messages/by-ids`, {
+async function postJson<T>(path: string, body: object): Promise<T> {
+  const res = await fetch(`${API_BASE_URL}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ids }),
+    body: JSON.stringify(body),
   })
-  if (!res.ok) throw new Error('선택 메시지를 불러오지 못했어요')
-  const body = (await res.json()) as { messages: MessageWithParts[] }
-  return body.messages ?? []
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}))
+    throw new Error((data as { error?: string })?.error || '선택 메시지를 불러오지 못했어요')
+  }
+  return await res.json() as T
+}
+
+async function fetchSelectedMessages(turnIds: string[], ids: string[], sessionId?: string): Promise<MessageWithParts[]> {
+  const groups = await Promise.all([
+    turnIds.length > 0 && sessionId
+      ? postJson<{ messages: MessageWithParts[] }>('/api/session-messages/by-turns', { sessionId, userIds: turnIds })
+      : Promise.resolve(null),
+    ids.length > 0
+      ? postJson<{ messages: MessageWithParts[] }>('/api/session-messages/by-ids', { ids })
+      : Promise.resolve(null),
+  ])
+  const seen = new Set<string>()
+  const messages: MessageWithParts[] = []
+  for (const group of groups) {
+    for (const m of group?.messages ?? []) {
+      const id = String((m.info as { id?: string })?.id ?? '')
+      if (seen.has(id)) continue
+      seen.add(id)
+      messages.push(m)
+    }
+  }
+  // 턴 전체와 낱개 선택이 겹쳐도 시간순 출력은 같아야 한다.
+  messages.sort((a, b) => {
+    const at = Number((a.info as { time?: { created?: number } })?.time?.created ?? 0)
+    const bt = Number((b.info as { time?: { created?: number } })?.time?.created ?? 0)
+    return at - bt || String((a.info as { id?: string })?.id ?? '').localeCompare(String((b.info as { id?: string })?.id ?? ''))
+  })
+  return messages
 }
 
 /** 선택 출력: 채팅 내보내기와 같은 드롭다운 (md/txt/html/pdf/json). */
-export function SelectedExportButtons({ ids, title }: { ids: string[]; title?: string }) {
+export function SelectedExportButtons({ ids, turnIds = [], sessionId, title }: { ids: string[]; turnIds?: string[]; sessionId?: string; title?: string }) {
   const [busy, setBusy] = useState<SelectedExportFormat | null>(null)
   const run = async (format: SelectedExportFormat) => {
     if (ids.length === 0 || busy) return
@@ -49,7 +79,7 @@ export function SelectedExportButtons({ ids, title }: { ids: string[]; title?: s
     }
     setBusy(format)
     try {
-      const messages = await fetchSelectedMessages(ids)
+      const messages = await fetchSelectedMessages(turnIds, ids, sessionId)
       if (messages.length === 0) {
         pdfWin?.close()
         showToast.error('불러온 메시지가 없어요 (삭제됐을 수 있어요)')
