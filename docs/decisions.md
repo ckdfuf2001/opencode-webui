@@ -1306,3 +1306,17 @@
   `data-turn-key`는 그대로 유지한다.
 - 검증: frontend tsc clean, eslint 0 problems, encoding strict clean,
   playwright `--list` 492건 파싱 확인(실제 e2e 미실행).
+
+## D92 턴 묶음 테두리와 개별 답변 체크 복원 (2026-11-30)
+- 결정(1): D91의 질문 사이 구분선 대신, 원본 질문 행과 펼쳐진 AI/상세 영역을
+  `rounded-md border border-border/60 p-1` 하나로 묶는다. 목록은 `space-y-2`로
+  간격을 둔다. 펼친 영역은 `ml-4 border-l-2 border-border pl-4`로 한 번 더 들여써
+  원본 행과 구분한다.
+- 결정(2): 전체 불러오기와 상세의 각 `MessageBlock`에 체크박스를 복원한다.
+  `selectedIds`/`toggleSelect`를 그대로 사용해 사용자·AI 메시지 각각 선택할 수
+  있고, 선택 출력(내보내기)에 그대로 반영된다.
+- 결정(3): 검색 모드의 `AI · 마지막 답변` 블록에도 `turnLast.messageId` 기준
+  체크박스를 둔다. 턴 전체 체크는 기존처럼 유지하며, 개별 해제도 가능하다.
+- 결정(4): 상태·쿼리·캐시·핸들러 로직은 바꾸지 않고 프롭과 마크업만 추가했다.
+- 검증: frontend tsc clean, eslint 0 problems, encoding strict clean,
+  playwright `--list` 492건 파싱 확인(실제 e2e 미실행).
