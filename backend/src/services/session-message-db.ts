@@ -84,19 +84,21 @@ export async function listSessionMessages(
   limit = 20,
   offset = 0,
   order: 'asc' | 'desc' = 'desc',
+  role?: 'user',
 ): Promise<{ total: number; items: MessageListItem[] } | null> {
   const lim = Math.max(1, Math.min(100, limit))
   const off = Math.max(0, offset)
+  const roleClause = role === 'user' ? " AND json_extract(data,'$.role') = 'user'" : ''
   const oc = await openOcDb()
   if (!oc) return null
   try {
     const total = (
-      oc.query('SELECT COUNT(*) AS c FROM message WHERE session_id = ?').get(sessionId) as { c: number }
+      oc.query(`SELECT COUNT(*) AS c FROM message WHERE session_id = ?${roleClause}`).get(sessionId) as { c: number }
     ).c
     const dir = order === 'asc' ? 'ASC' : 'DESC'
     const rows = oc
       .query(
-        `SELECT id, data, time_created FROM message WHERE session_id = ? ORDER BY time_created ${dir}, rowid ${dir} LIMIT ? OFFSET ?`,
+        `SELECT id, data, time_created FROM message WHERE session_id = ?${roleClause} ORDER BY time_created ${dir}, rowid ${dir} LIMIT ? OFFSET ?`,
       )
       .all(sessionId, lim, off) as MessageRow[]
     if (rows.length === 0) return { total, items: [] }
@@ -488,6 +490,101 @@ export async function messagesByIds(ids: string[]): Promise<DbFullMessage[] | nu
       })
     }
     return messages
+  } finally {
+    oc.close()
+  }
+}
+
+interface OrderedMessageRow extends MessageRow {
+  rid: number
+}
+
+/** user 메시지부터 다음 user 직전까지의 message id (shared 턴 경계 규칙과 동일). */
+function turnIdsFromOrderedRows(rows: OrderedMessageRow[], userId: string): string[] {
+  const start = rows.findIndex((r) => r.id === userId && safeParse(r.data).role === 'user')
+  if (start < 0) return []
+  let end = start + 1
+  while (end < rows.length && safeParse(rows[end]!.data).role !== 'user') end++
+  return rows.slice(start, end).map((r) => r.id)
+}
+
+function loadOrderedMessageRows(oc: Database, sessionId: string): OrderedMessageRow[] {
+  return oc
+    .query('SELECT id, data, time_created, rowid AS rid FROM message WHERE session_id = ? ORDER BY time_created, rowid')
+    .all(sessionId) as OrderedMessageRow[]
+}
+
+/** 한 턴의 마지막 assistant 텍스트 또는 전체 메시지를 그때만 읽는다. */
+export async function listSessionMessageTurn(
+  sessionId: string,
+  userId: string,
+  mode: 'last' | 'full',
+): Promise<{
+  found: boolean
+  mode: 'last' | 'full'
+  text?: string
+  messages: DbFullMessage[]
+} | null> {
+  const oc = await openOcDb()
+  if (!oc) return null
+  try {
+    const rows = loadOrderedMessageRows(oc, sessionId)
+    const ids = turnIdsFromOrderedRows(rows, userId)
+    if (ids.length === 0) return { found: false, mode, messages: [] }
+    if (mode === 'full') {
+      const partsByMessage = readCappedParts(oc, ids)
+      const messages = rows
+        .filter((r) => ids.includes(r.id))
+        .map((r) => ({
+          info: { ...safeParse(r.data), id: r.id, sessionID: sessionId },
+          parts: partsByMessage.get(r.id) ?? [],
+        }))
+      return { found: true, mode, messages }
+    }
+    const lastAssistant = rows
+      .filter((r) => ids.includes(r.id) && safeParse(r.data).role === 'assistant')
+      .slice(-1)[0]
+    if (!lastAssistant) return { found: true, mode, text: '', messages: [] }
+    const parts = readCappedParts(oc, [lastAssistant.id]).get(lastAssistant.id) ?? []
+    const text = parts
+      .filter((p) => p.type === 'text' && typeof p.text === 'string')
+      .map((p) => p.text as string)
+      .join('\n')
+    return { found: true, mode, text, messages: [] }
+  } finally {
+    oc.close()
+  }
+}
+
+/** 여러 턴을 메시지 id로 풀어 순서대로 반환한다. 턴 수 상한 200. */
+export async function messagesByTurns(
+  sessionId: string,
+  userIds: string[],
+): Promise<{ tooMany: boolean; messages: DbFullMessage[] } | null> {
+  const turns = [...new Set((userIds ?? []).filter((v) => typeof v === 'string' && v))]
+  if (turns.length > 200) return { tooMany: true, messages: [] }
+  if (turns.length === 0) return { tooMany: false, messages: [] }
+  const oc = await openOcDb()
+  if (!oc) return null
+  try {
+    const rows = loadOrderedMessageRows(oc, sessionId)
+    const ids: string[] = []
+    for (const userId of turns) {
+      for (const id of turnIdsFromOrderedRows(rows, userId)) {
+        if (!ids.includes(id)) ids.push(id)
+      }
+    }
+    const partsByMessage = readCappedParts(oc, ids)
+    const byId = new Map(rows.map((r) => [r.id, r]))
+    const messages = ids.flatMap((id) => {
+      const r = byId.get(id)
+      if (!r) return []
+      return [{
+        info: { ...safeParse(r.data), id: r.id, sessionID: sessionId },
+        parts: partsByMessage.get(r.id) ?? [],
+      }]
+    })
+    return { tooMany: false, messages }
   } finally {
     oc.close()
   }

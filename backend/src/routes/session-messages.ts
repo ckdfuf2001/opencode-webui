@@ -6,6 +6,8 @@ import {
   recentSessionMessages,
   windowSessionMessages,
   messagesByIds,
+  listSessionMessageTurn,
+  messagesByTurns,
 } from '../services/session-message-db'
 import { logger } from '../utils/logger'
 
@@ -46,12 +48,50 @@ export function createSessionMessageRoutes() {
       const limit = limitRaw ? parseInt(limitRaw, 10) || 20 : 20
       const offset = offsetRaw ? Math.max(0, parseInt(offsetRaw, 10) || 0) : 0
       const order = c.req.query('order') === 'asc' ? 'asc' : 'desc'
-      const result = await listSessionMessages(sessionId, limit, offset, order)
+      const role = c.req.query('role') === 'user' ? 'user' : undefined
+      const result = await listSessionMessages(sessionId, limit, offset, order, role)
       if (!result) return dbUnavailable(c)
       return c.json(result)
     } catch (error: unknown) {
       logger.error('Failed to list session messages:', error)
       return c.json({ error: error instanceof Error ? error.message : 'Failed to list messages' }, 500)
+    }
+  })
+
+  // S1: 한 턴만 그때 읽는다. user 메시지 id로 경계를 잡고 mode=last|full.
+  app.get('/:sessionId/turn', async (c) => {
+    try {
+      const sessionId = c.req.param('sessionId')
+      const userId = c.req.query('user') || ''
+      const mode = c.req.query('mode') === 'full' ? 'full' : 'last'
+      if (!userId) return c.json({ error: 'user query parameter is required' }, 400)
+      const result = await listSessionMessageTurn(sessionId, userId, mode)
+      if (!result) return dbUnavailable(c)
+      if (!result.found) return c.json({ error: 'Turn not found' }, 404)
+      return c.json(result)
+    } catch (error: unknown) {
+      logger.error('Failed to load turn:', error)
+      return c.json({ error: error instanceof Error ? error.message : 'Failed to load turn' }, 500)
+    }
+  })
+
+  // S1: 여러 턴을 메시지 id로 풀어 출력용 전체 메시지를 한 번에 돌려준다.
+  app.post('/by-turns', async (c) => {
+    try {
+      const body = (await c.req.json().catch(() => ({}))) as { sessionId?: unknown; userIds?: unknown }
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+      const userIds = Array.isArray(body.userIds)
+        ? body.userIds.filter((v): v is string => typeof v === 'string' && v.length > 0)
+        : []
+      if (!sessionId) return c.json({ error: 'sessionId is required' }, 400)
+      if (userIds.length > 200) return c.json({ error: '선택이 너무 많습니다 (최대 200턴)' }, 400)
+      const result = await messagesByTurns(sessionId, userIds)
+      if (!result) return dbUnavailable(c)
+      if (result.tooMany) return c.json({ error: '선택이 너무 많습니다 (최대 200턴)' }, 400)
+      return c.json({ messages: result.messages })
+    } catch (error: unknown) {
+      logger.error('Failed to load messages by turns:', error)
+      return c.json({ error: error instanceof Error ? error.message : 'Failed to load messages' }, 500)
     }
   })
 
