@@ -122,7 +122,9 @@ export async function truncateSessionMessages(
         messagesRemoved = Number(msgResult.changes ?? 0)
       }
 
-      db.query('DELETE FROM session_input WHERE session_id = ?').run(sessionId)
+      if (db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_input'").get()) {
+        db.query('DELETE FROM session_input WHERE session_id = ?').run(sessionId)
+      }
       const todoResult = db
         .query<{ changes: number }, string>('DELETE FROM todo WHERE session_id = ?')
         .run(sessionId)
