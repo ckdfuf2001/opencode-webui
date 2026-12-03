@@ -30,6 +30,8 @@ interface UseAutoScrollOptions<T extends Message> {
 interface UseAutoScrollReturn {
   scrollToBottom: () => void
   markDisengaged: () => void
+  holdFollow: () => void
+  releaseFollowHold: () => void
   isDisengaged: () => boolean
 }
 
@@ -45,6 +47,9 @@ export function useAutoScroll<T extends Message>({
   const hasInitialScrolledRef = useRef(false)
   const userScrolledAtRef = useRef(0)
   const userDisengagedRef = useRef(false)
+  // 점프/딥링크로 과거 메시지에 착지한 뒤 폴링이 하단으로 끌어당기는 것을 막는 홀드.
+  // 사용자가 하단으로 스크롤하거나 scrollToBottom을 호출하면 해제된다.
+  const followHoldRef = useRef(false)
   const pointerStartYRef = useRef<number | null>(null)
   const nodeRef = useRef<HTMLDivElement | null>(null)
   nodeRef.current = containerNode ?? containerRef?.current ?? null
@@ -55,11 +60,28 @@ export function useAutoScroll<T extends Message>({
   const scrollToBottom = useCallback(() => {
     const el = containerRef?.current ?? nodeRef.current
     if (!el) return
+    followHoldRef.current = false
     userScrolledAtRef.current = 0
     userDisengagedRef.current = false
     el.scrollTop = el.scrollHeight
     onScrollStateChange?.(false)
   }, [containerRef, onScrollStateChange])
+
+  // 점프 이동은 스크롤 이벤트를 내지만 enabled=true의 handleScroll이
+  // disengage를 즉시 되돌려 다음 폴링에 하단으로 yank된다. 홀드는 그 사이를 막는다.
+  const holdFollow = useCallback(() => {
+    followHoldRef.current = true
+    userScrolledAtRef.current = Date.now()
+    userDisengagedRef.current = true
+    onScrollStateChange?.(true)
+  }, [onScrollStateChange])
+
+  const releaseFollowHold = useCallback(() => {
+    followHoldRef.current = false
+    userScrolledAtRef.current = 0
+    userDisengagedRef.current = false
+    onScrollStateChange?.(false)
+  }, [onScrollStateChange])
 
   // 히스토리 열람(Load more·검색 이동 등) 시 자동 추종이 하단으로
   // 끌어당기지 않도록 사용자가 위를 본 것으로 표시한다.
@@ -77,6 +99,7 @@ export function useAutoScroll<T extends Message>({
     hasInitialScrolledRef.current = false
     userScrolledAtRef.current = 0
     userDisengagedRef.current = false
+    followHoldRef.current = false
   }, [sessionId])
 
   useEffect(() => {
@@ -117,6 +140,7 @@ export function useAutoScroll<T extends Message>({
         // 아래로 미는데 이미 맨 아래 근처면 추종 복귀 (스크롤 이벤트에서 재확인)
         const dist = container.scrollHeight - (container.scrollTop + container.clientHeight)
         if (dist <= NEAR_BOTTOM_PX) {
+          followHoldRef.current = false
           userScrolledAtRef.current = 0
           userDisengagedRef.current = false
           onScrollStateChange?.(false)
@@ -135,6 +159,8 @@ export function useAutoScroll<T extends Message>({
     // FAR을 넘어야 해제, 사이 읽기 구간은 현상 유지(명시적 해제를 뒤집지 않는다).
     const handleScroll = () => {
       if (enabledRef.current) {
+        // 점프 착지 직후의 프로그램 스크롤은 홀드를 풀지 않는다.
+        if (followHoldRef.current) return
         if (userDisengagedRef.current) {
           userDisengagedRef.current = false
           onScrollStateChange?.(false)
@@ -185,6 +211,7 @@ export function useAutoScroll<T extends Message>({
     if (!container || !enabled) return
     let raf = 0
     const maybeScroll = () => {
+      if (followHoldRef.current) return
       if (userDisengagedRef.current) return
       if (Date.now() - userScrolledAtRef.current < SCROLL_LOCK_MS) return
       const nearBottom = container.scrollTop + container.clientHeight >= container.scrollHeight - 120
@@ -239,12 +266,12 @@ export function useAutoScroll<T extends Message>({
     const timeSinceUserScroll = Date.now() - userScrolledAtRef.current
     const recentlyScrolled = timeSinceUserScroll < SCROLL_LOCK_MS
     
-    if (recentlyScrolled || userDisengagedRef.current) {
+    if (followHoldRef.current || recentlyScrolled || userDisengagedRef.current) {
       return
     }
 
     requestAnimationFrame(() => scrollToBottom())
   }, [messages, containerRef, containerNode, scrollToBottom, enabled])
 
-  return { scrollToBottom, markDisengaged, isDisengaged }
+  return { scrollToBottom, markDisengaged, holdFollow, releaseFollowHold, isDisengaged }
 }

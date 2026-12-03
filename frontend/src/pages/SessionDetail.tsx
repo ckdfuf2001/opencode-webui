@@ -1161,7 +1161,7 @@ export function SessionDetail() {
     }
   }, [createSessionMutation, navigate, repoId]);
 
-  const { scrollToBottom, markDisengaged } = useAutoScroll({
+  const { scrollToBottom, markDisengaged, holdFollow, releaseFollowHold } = useAutoScroll({
     containerRef: messageContainerRef,
     containerNode,
     messages,
@@ -1193,9 +1193,11 @@ export function SessionDetail() {
   //  뒤늦은 이미지·폰트 성장을 못 따라가 새로고침 시 아래로 안 간다)
   // autoScroll 설정이 꺼져도 첫 진입 1회는 맨 아래로 간다.
   const initialScrollDoneRef = useRef<string | null>(null)
+  const stopInitialPinRef = useRef(false)
   useEffect(() => {
     try { history.scrollRestoration = 'manual' } catch {}
     initialScrollDoneRef.current = null
+    stopInitialPinRef.current = false
   }, [sessionId])
   useEffect(() => {
     if (!baseMessages || baseMessages.length === 0) return
@@ -1224,8 +1226,8 @@ export function SessionDetail() {
       })
     }
     let stopped = false
-    const stop = () => { stopped = true }
-    const guardedPin = () => { if (!stopped) pin() }
+    const stop = () => { stopped = true; stopInitialPinRef.current = true }
+    const guardedPin = () => { if (!stopped && !stopInitialPinRef.current) pin() }
     guardedPin()
     // 컨텐츠가 늘어나는 동안(최대 8s) 하단 유지 — 늦은 페인트·이미지·복원
     // 스크롤 대응. 커졌을 때만 핀하므로 휠과 싸우지 않고,
@@ -1235,7 +1237,7 @@ export function SessionDetail() {
     let lastH = cc0 ? cc0.scrollHeight : 0
     const iv = setInterval(() => {
       const cc = messageContainerRef.current
-      if (stopped || !cc || Date.now() - t0 > 8000) { clearInterval(iv); return }
+      if (stopped || stopInitialPinRef.current || !cc || Date.now() - t0 > 8000) { clearInterval(iv); return }
       if (cc.scrollHeight !== lastH) { lastH = cc.scrollHeight; guardedPin() }
     }, 300)
     // 컨테이너 내 이미지 로드가 끝나도 하단 유지 (capture 단계)
@@ -1291,7 +1293,8 @@ export function SessionDetail() {
   // 주문형 로드한 뒤 이동한다 (전체 목록 폴링 없이 구형 메시지 접근).
   const scrollToMessage = useCallback((messageID: string) => {
     setHighlightedMessageID(messageID);
-    markDisengaged();
+    holdFollow();
+    stopInitialPinRef.current = true;
     navLockUntilRef.current = Date.now() + 1200;
     const baseOf = (list: MessageWithParts[] | undefined) => {
       if (!list) return undefined;
@@ -1339,7 +1342,7 @@ export function SessionDetail() {
       }
       requestAnimationFrame(() => requestAnimationFrame(attempt));
     });
-  }, [markDisengaged, hiddenAfterID, queryClient, opcodeUrl, sessionId, repoDirectory]);
+  }, [holdFollow, hiddenAfterID, queryClient, opcodeUrl, sessionId, repoDirectory]);
 
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -1845,6 +1848,7 @@ if (results.length > 0) {
                   </button>
                   <button
                     onClick={() => {
+                      releaseFollowHold();
                       pendingLatestPinRef.current = true;
                       setWindowStart(null);
                     }}
