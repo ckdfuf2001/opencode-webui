@@ -1,4 +1,5 @@
 import { useOpencodeHealth } from '@/hooks/useOpencodeHealth'
+import { useServerEvents } from '@/hooks/useServerEvents'
 import { useSessionStatusMap } from '@/hooks/useOpenCode'
 
 /**
@@ -13,6 +14,8 @@ import { useSessionStatusMap } from '@/hooks/useOpenCode'
  * 폴링이 약 +0.22MB/s, M7-4 2절 E-a vs E-b 실측).
  */
 export function Pollers() {
+  // 이벤트는 즉시 갱신용, 폴러는 SSE 유실 대비 폴백으로 유지한다.
+  useServerEvents()
   useSessionStatusMap({ poll: true })
   useOpencodeHealth({ poll: true })
   return null
