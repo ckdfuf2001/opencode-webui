@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events'
 export type WebuiEventName =
   | 'session.status'
   | 'session.turn-end'
+  | 'tool.ended'
   | 'permission.asked'
   | 'permission.resolved'
   | 'queue.changed'

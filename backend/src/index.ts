@@ -42,6 +42,7 @@ import { getEmbeddedAsset, hasEmbeddedAssets } from './services/embedded-fronten
 import { stopConverter } from './services/doc-converter'
 import { startScheduleRunner } from './services/scheduler'
 import { startSessionStatusPoller, stopSessionStatusPoller } from './services/session-status'
+import { startSessionStatusEvents, stopSessionStatusEvents, type SseSubscriber } from './services/session-events'
 import { startReconcileSweep, stopReconcileSweep } from './services/reconcile-wire'
 import { startBashWatchdog, stopBashWatchdog } from './services/bash-watchdog'
 import { startPermissionAutoApprover, stopPermissionAutoApprover } from './services/permission-auto-approver'
@@ -470,6 +471,7 @@ if (isProduction) {
 let isShuttingDown = false
 let healthCheckInterval: NodeJS.Timeout | null = null
 let scheduleRunner: NodeJS.Timeout | null = null
+let sessionEventsSubscriber: SseSubscriber | null = null
 
 const shutdown = async (signal: string) => {
   if (isShuttingDown) return
@@ -480,6 +482,7 @@ const shutdown = async (signal: string) => {
   if (agentBrowserWarmupInterval) clearInterval(agentBrowserWarmupInterval)
   if (scheduleRunner) clearInterval(scheduleRunner)
   stopSessionStatusPoller()
+  stopSessionStatusEvents(sessionEventsSubscriber)
   stopReconcileSweep()
   stopBashWatchdog()
   stopAutomationWatcher()
@@ -612,6 +615,9 @@ logger.info('Schedule runner started')
 
 startSessionStatusPoller(db)
 logger.info('Session status poller started')
+
+sessionEventsSubscriber = startSessionStatusEvents(db)
+logger.info('Session status event subscription started')
 
 startReconcileSweep(db)
 logger.info('Reconcile sweep started')

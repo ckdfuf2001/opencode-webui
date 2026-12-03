@@ -634,7 +634,7 @@ function extractEventType(name: string, data: unknown): string {
  */
 function startSingleFeed(
   db: Database,
-  opts: { onEvent?: (type: string) => void; getBaseUrl?: BaseUrlResolver } | undefined,
+  opts: { onEvent?: (type: string) => void; onPayload?: (type: string, payload: unknown, directory?: string) => void; getBaseUrl?: BaseUrlResolver } | undefined,
   directory: string | undefined,
 ): SseSubscriber {
   const tag = directory ?? 'global'
@@ -686,6 +686,7 @@ function startSingleFeed(
             const type = extractEventType(frame.name, data)
             try {
               opts?.onEvent?.(type)
+              opts?.onPayload?.(type, data, directory)
             } catch {}
             if (!ASK_TYPES.has(type)) continue
             const props = (data as { properties?: unknown }).properties ?? data
@@ -750,9 +751,15 @@ function startSingleFeed(
  * getDirectories가 있으면 디렉터리별 피드를 열고(신규 레포는 30초 supervisor가
  * 추가, 사라진 디렉터리는 정리), 없으면 전역 피드 1개(레거시 동작).
  */
+let refreshDirectories: (() => void) | null = null
+
+export function refreshWatchedDirectories(): void {
+  try { refreshDirectories?.() } catch {}
+}
+
 export function subscribeOpencodeEvents(
   db: Database,
-  opts?: { onEvent?: (type: string) => void; getBaseUrl?: BaseUrlResolver; getDirectories?: () => string[] },
+  opts?: { onEvent?: (type: string) => void; onPayload?: (type: string, payload: unknown, directory?: string) => void; getBaseUrl?: BaseUrlResolver; getDirectories?: () => string[] },
 ): SseSubscriber {
   if (!opts?.getDirectories) return startSingleFeed(db, opts, undefined)
   const feeds = new Map<string, SseSubscriber>()
@@ -780,6 +787,7 @@ export function subscribeOpencodeEvents(
     }
   }
   sync()
+  refreshDirectories = sync
   const supervisor = setInterval(sync, 30_000)
   if (typeof (supervisor as unknown as { unref?: unknown }).unref === 'function') {
     ;(supervisor as unknown as { unref: () => void }).unref()
@@ -788,6 +796,7 @@ export function subscribeOpencodeEvents(
     stop: () => {
       stopped = true
       clearInterval(supervisor)
+      if (refreshDirectories === sync) refreshDirectories = null
       for (const sub of feeds.values()) {
         try {
           sub.stop()
