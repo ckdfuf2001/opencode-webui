@@ -160,4 +160,23 @@ describe('bash-watchdog (backend)', () => {
     const at = now - (timeout + BASH_GRACE_MS + 1000)
     expect(isBashTimedOut(part({ rawTimeout: timeout, rawStart: at, timeUpdated: at, messageCreated: at }), now)).toBe(true)
   })
+
+  it('part running 기한 타이머가 만료되면 idle+orphan+abort 하고 clear면 취소된다', async () => {
+    const now = Date.now()
+    const running = part({ rawStart: now, timeUpdated: now, messageCreated: now })
+    const { deps, calls } = makeDeps({ listBashParts: async () => [running] })
+    const wd = createBashWatchdog(deps)
+    wd.arm(running)
+    await vi.advanceTimersByTimeAsync(125_001)
+    expect(calls.idle).toEqual(['s1'])
+    expect(calls.orphan).toEqual(['p1'])
+    expect(calls.abort).toEqual(['s1'])
+
+    const second = makeDeps({ listBashParts: async () => [running] })
+    const wd2 = createBashWatchdog(second.deps)
+    wd2.arm(running)
+    wd2.clear('s1')
+    await vi.advanceTimersByTimeAsync(125_001)
+    expect(second.calls.idle).toEqual([])
+  })
 })

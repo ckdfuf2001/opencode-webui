@@ -6,6 +6,7 @@ import { opencodeServerManager } from './opencode-single-server'
 import { ensureServerAuth } from './opencode-auth'
 import { sweepAbortTracked } from './proxy-turn-end'
 import { listRunningBashDetails, type RunningBashDetail } from './session-message-db'
+import { emitWebuiEvent } from './event-bus'
 import { logger } from '../utils/logger'
 
 /**
@@ -70,7 +71,8 @@ export interface BashWatchdogOpts {
 
 export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpts = {}) {
   const intervalMs = opts.intervalMs ?? WATCHDOG_INTERVAL_MS
-  let timer: ReturnType<typeof setInterval> | null = null
+  void intervalMs
+  const timers = new Map<string, ReturnType<typeof setTimeout>>()
   let running = false
 
   async function runOnce(): Promise<string[]> {
@@ -139,25 +141,75 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
   }
 
   function start(): void {
-    if (timer) return
-    timer = setInterval(() => {
-      void runOnce()
-    }, intervalMs)
-    const t = timer as unknown as { unref?: () => void }
-    if (typeof t.unref === 'function') t.unref()
+    // 전역 폴링 없음 — part running 이벤트가 arm()을 호출한다.
   }
 
   function stop(): void {
-    if (timer) clearInterval(timer)
-    timer = null
+    for (const t of timers.values()) clearTimeout(t)
+    timers.clear()
   }
 
-  return { runOnce, start, stop }
+  async function runDeadline(sessionId: string, partId: string): Promise<void> {
+    timers.delete(`${sessionId}:${partId}`)
+    let parts: BashWatchdogPart[] = []
+    try {
+      parts = await deps.listBashParts()
+    } catch {
+      return
+    }
+    const part = parts.find((p) => p.sessionId === sessionId && p.partId === partId)
+    if (!part) return
+    try { deps.markIdle(sessionId) } catch {}
+    try { deps.markOrphan(part) } catch {}
+    try { deps.abortInFlight(sessionId) } catch {}
+    emitWebuiEvent('session.turn-end', { sessionId, result: 'timeout' })
+    deps.logInfo(`[bash-watchdog] deadline session=${sessionId} part=${partId} tool=bash`)
+  }
+
+  function arm(part: BashWatchdogPart): void {
+    const key = `${part.sessionId}:${part.partId}`
+    if (timers.has(key)) return
+    const start = bashStartAt(part)
+    if (!start) return
+    const due = start + bashTimeoutMs(part.rawTimeout) + 5_000
+    const delay = Math.max(0, due - deps.now())
+    const timer = setTimeout(() => void runDeadline(part.sessionId, part.partId), delay)
+    if (typeof (timer as unknown as { unref?: () => void }).unref === 'function') {
+      ;(timer as unknown as { unref: () => void }).unref()
+    }
+    timers.set(key, timer)
+  }
+
+  function clear(sessionId: string, partId?: string): void {
+    if (partId) {
+      const key = `${sessionId}:${partId}`
+      const timer = timers.get(key)
+      if (timer) clearTimeout(timer)
+      timers.delete(key)
+      return
+    }
+    for (const [key, timer] of [...timers]) {
+      if (key.startsWith(`${sessionId}:`)) {
+        clearTimeout(timer)
+        timers.delete(key)
+      }
+    }
+  }
+
+  return { runOnce, start, stop, arm, clear }
 }
 
 // ---- 실제 배선 ----
 
 let watchdog: ReturnType<typeof createBashWatchdog> | null = null
+
+export function armBashWatchdog(part: BashWatchdogPart): void {
+  watchdog?.arm(part)
+}
+
+export function clearBashWatchdog(sessionId: string, partId?: string): void {
+  watchdog?.clear(sessionId, partId)
+}
 
 async function fetchBusySet(url: string): Promise<Set<string>> {
   const res = await fetch(url, {
@@ -229,7 +281,7 @@ export function startBashWatchdog(db: Database): void {
     },
   )
   watchdog.start()
-  logger.info('Bash watchdog started (10s)')
+  logger.info('Bash watchdog armed by part events')
 }
 
 export function stopBashWatchdog(): void {
