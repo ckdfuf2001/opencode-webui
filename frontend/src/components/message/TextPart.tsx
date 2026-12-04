@@ -160,19 +160,21 @@ export function TextPart({ part }: TextPartProps) {
         )
       }
       const resolvedHref = resolveMarkdownHref(href, typeof window !== 'undefined' ? window.location.pathname : '')
-      // 모든 클릭(수정키 포함)에서 우리 파일 탐색기만 연다.
+      // 일반 클릭=현재 세션의 파일 탐색기. 수정키 클릭=새 탭에 링크 URL을 열고,
+      // 그 라우트가 곧바로 세션 탐색기로 리다이렉트한다.
       const openInExplorer = isRelativeFileHref(href)
       return (
         <a
           href={resolvedHref ?? href}
           onClick={openInExplorer ? (e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
             e.preventDefault()
             window.dispatchEvent(new CustomEvent('webui:open-file', { detail: href }))
           } : undefined}
-          target={openInExplorer ? undefined : '_blank'}
-          rel={openInExplorer ? undefined : 'noopener noreferrer'}
+          target="_blank"
+          rel="noopener noreferrer"
           className="text-primary underline hover:text-primary/80"
-          title={openInExplorer ? '클릭하면 파일 탐색기에서 열립니다' : undefined}
+          title={openInExplorer ? '클릭하면 파일 탐색기에서 열립니다 (새 탭에서도 탐색기)' : undefined}
         >
           {children}
         </a>
