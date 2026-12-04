@@ -7,6 +7,7 @@ import { rehypeSafeHtml } from '@/lib/rehypeSafeHtml'
 import { Copy, Check } from 'lucide-react'
 import { toast } from 'sonner'
 import { copyTextToClipboard } from '@/lib/clipboard'
+import { resolveMarkdownHref } from '@/lib/markdownLink'
 import type { components } from '@/api/opencode-types'
 import 'highlight.js/styles/github-dark.css'
 
@@ -158,7 +159,8 @@ export function TextPart({ part }: TextPartProps) {
           </a>
         )
       }
-      return <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary underline hover:text-primary/80">{children}</a>
+      const resolvedHref = resolveMarkdownHref(href, typeof window !== 'undefined' ? window.location.pathname : '')
+      return <a href={resolvedHref ?? href} target="_blank" rel="noopener noreferrer" className="text-primary underline hover:text-primary/80">{children}</a>
     }
   }), [])
 
