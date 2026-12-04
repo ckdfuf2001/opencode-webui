@@ -6,7 +6,7 @@ import rehypeRaw from 'rehype-raw'
 import { rehypeSafeHtml } from '@/lib/rehypeSafeHtml'
 import { Copy, Check } from 'lucide-react'
 import { toast } from 'sonner'
-import { copyTextToClipboard } from '@/lib/clipboard'
+import { copyTextToClipboard, notifyTruncatedViewCopy } from '@/lib/clipboard'
 import { isRelativeFileHref, resolveMarkdownHref } from '@/lib/markdownLink'
 import type { components } from '@/api/opencode-types'
 import 'highlight.js/styles/github-dark.css'
@@ -191,7 +191,10 @@ export function TextPart({ part }: TextPartProps) {
   }
 
   return (
-    <div className="prose prose-invert prose-enhanced max-w-none text-foreground overflow-hidden break-words leading-snug">
+    <div
+      className="prose prose-invert prose-enhanced max-w-none text-foreground overflow-hidden break-words leading-snug"
+      onCopy={() => { if (tooLong && !expanded) notifyTruncatedViewCopy() }}
+    >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeRaw, rehypeSafeHtml, rehypeHighlight]}
