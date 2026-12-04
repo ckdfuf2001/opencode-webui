@@ -6,6 +6,7 @@ import { Toaster } from 'sonner'
 import { Repos } from './pages/Repos'
 import { RepoDetail } from './pages/RepoDetail'
 import { SessionDetail } from './pages/SessionDetail'
+import { SessionFileLink } from './pages/SessionFileLink'
 import { Search } from './pages/Search'
 import { ExposeCommands } from './pages/ExposeCommands'
 import EditPage from './pages/EditPage'
@@ -150,7 +151,9 @@ function AppRoutesWithPanels({ isOpen, close }: { isOpen: boolean; close: () => 
         <Route path="/expose" element={<ExposeCommands />} />
         <Route path="/repos/:id" element={<RepoDetail />} />
         <Route path="/repos/:id/sessions/:sessionId" element={<SessionDetail />} />
+        <Route path="/repos/:id/sessions/:sessionId/*" element={<SessionFileLink />} />
         <Route path="/session/:sessionId" element={<SessionDetail />} />
+        <Route path="/session/:sessionId/*" element={<SessionFileLink />} />
         <Route path="/edit/*" element={<EditPage />} />
       </Routes>
       <SettingsDialog open={isOpen} onOpenChange={close} />
