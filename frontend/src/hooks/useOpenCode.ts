@@ -127,8 +127,8 @@ function isCachedAhead(cached: MessageListResponse, fresh: MessageListResponse):
 }
 
 // bash 등 대용량 툴 출력은 메모리에 전부 들고 있으면 힙이 GB 단위로 부푼다.
-// pnpm 같은 대량 출력이 툴 하나에 4GB까지 가던 걸 방지 — 완료된 툴은 20k까지만 메모리에 유지
-export const MAX_TOOL_OUTPUT_KEEP = 20_000
+// pnpm 같은 대량 출력이 툴 하나에 4GB까지 가던 걸 방지 — 완료된 툴은 200k까지만 메모리에 유지
+export const MAX_TOOL_OUTPUT_KEEP = 200_000
 export const TOOL_TRUNCATE_NOTICE = '\n\n…[output truncated for memory — see full log in session]'
 /**
  * SSE 스트리밍 병합용 cap. 전송 경로(useSendPrompt)와 동일한 기준:
@@ -165,9 +165,9 @@ export function capSseToolPart<T>(part: T): T {
  * 두지 않지만, ephemeral SSE는 별도 EventSource라 reasoning·assistant 텍스트가
  * 무한히 쌓이는 경로다. git pull 로그가 텍스트로 스트리밍되면
  * 단일 part가 MB~GB로 자라 힙을 폭발시킨다. 응답 본문은 일반적으로
- * 1MB 미만이므로 1MB 상한은正常使用를 해치지 않으면서 방어한다.
+ * 10MB 미만이므로 10MB 상한은正常使用를 해치지 않으면서 방어한다.
  */
-const MAX_TEXT_PART_KEEP = 1_000_000
+const MAX_TEXT_PART_KEEP = 10_000_000
 export function capSseTextPart(s: string): string {
   if (s.length <= MAX_TEXT_PART_KEEP) return s
   return s.slice(0, MAX_TEXT_PART_KEEP) + `\n\n…[text truncated ${s.length - MAX_TEXT_PART_KEEP} chars]`
@@ -194,7 +194,7 @@ export function truncateLargeToolOutputs(messages: MessageListResponse): Message
         return { ...part, snapshot: src.slice(0, MAX_TOOL_OUTPUT_KEEP) + TOOL_TRUNCATE_NOTICE + ` (${src.length - MAX_TOOL_OUTPUT_KEEP} chars omitted)` }
       }
       // file 파트의 data: URL(base64 붙여넣기 이미지)은 렌더에 원문이 필요 없다 — 칩만 남긴다
-      if (part.type === 'file' && typeof part.url === 'string' && part.url.startsWith('data:') && part.url.length > 20_000) {
+      if (part.type === 'file' && typeof part.url === 'string' && part.url.startsWith('data:') && part.url.length > 200_000) {
         msgChanged = true
         return { ...part, url: part.url.slice(0, 200) + `…[inline data truncated ${part.url.length - 200} chars]` }
       }
@@ -208,7 +208,7 @@ export function truncateLargeToolOutputs(messages: MessageListResponse): Message
       // edit 포함 모든 툴 + 큰 text 파트(파일 내용)도 힙을 잡는다 — 같이 잘라냄
       if (part.type === 'text' && typeof part.text === 'string' && part.text.length > MAX_TOOL_OUTPUT_KEEP * 2) {
         msgChanged = true
-        const keep = Math.max(5_000, MAX_TOOL_OUTPUT_KEEP - Math.max(0, totalKept - 150_000))
+        const keep = Math.max(50_000, MAX_TOOL_OUTPUT_KEEP - Math.max(0, totalKept - 1_500_000))
         const truncated = part.text.length > keep ? part.text.slice(0, keep) + TOOL_TRUNCATE_NOTICE + ` (${part.text.length - keep} chars omitted)` : part.text
         totalKept += keep
         return { ...part, text: truncated }
@@ -218,15 +218,15 @@ export function truncateLargeToolOutputs(messages: MessageListResponse): Message
       const out = st.output ?? st.metadata?.output
       const toolName = (part as any).tool ?? ''
       const isRead = toolName.toLowerCase().includes('read')
-      // read는 파일 전체를 그대로 들고 와 더 크게 잡는다 — 10k로 더 짧게
-      const keepLimit = isRead ? 10_000 : MAX_TOOL_OUTPUT_KEEP
+      // read는 파일 전체를 그대로 들고 와 더 크게 잡는다 — 100k로 더 짧게
+      const keepLimit = isRead ? 100_000 : MAX_TOOL_OUTPUT_KEEP
       // edit/read 등은 input에 파일 내용이 통째로 들어갈 수 있어 input도 같이 체크
       const inputStr = typeof st.input === 'string' ? st.input : st.input ? JSON.stringify(st.input) : ''
       const inputLen = inputStr.length
       if (out) {
         const isRunning = st.status === 'running'
         if (!isRunning && out.length <= keepLimit && inputLen <= keepLimit) {
-          totalKept += out.length + Math.min(inputLen, 5_000)
+          totalKept += out.length + Math.min(inputLen, 50_000)
           return part
         }
         if (isRunning && out.length <= keepLimit * 6) {
@@ -234,7 +234,7 @@ export function truncateLargeToolOutputs(messages: MessageListResponse): Message
           return part
         }
         msgChanged = true
-        const budget = Math.max(5_000, keepLimit - Math.max(0, totalKept - 150_000))
+        const budget = Math.max(50_000, keepLimit - Math.max(0, totalKept - 1_500_000))
         const keep = isRunning ? Math.min(out.length, keepLimit * 6) : Math.min(out.length, budget)
         const truncated = out.length > keep ? out.slice(0, keep) + TOOL_TRUNCATE_NOTICE + ` (${out.length - keep} chars omitted)` : out
         totalKept += keep
@@ -1778,7 +1778,7 @@ export const useSendPrompt = (opcodeUrl: string | null | undefined, directory?: 
         const toolName = (p as any).tool ?? ''
         const isRead = String(toolName).toLowerCase().includes('read')
         const isRunning = st.status === 'running'
-        const keep = isRunning ? (isRead ? 60_000 : MAX_TOOL_OUTPUT_KEEP * 6) : (isRead ? 10_000 : MAX_TOOL_OUTPUT_KEEP)
+        const keep = isRunning ? (isRead ? 600_000 : MAX_TOOL_OUTPUT_KEEP * 6) : (isRead ? 100_000 : MAX_TOOL_OUTPUT_KEEP)
         if (out.length <= keep) return p
         // pnpm이 한 번에 6GB를 쏘면 힙이 터지므로 들어오자마자 잘라냄
         const truncated = out.slice(0, keep) + TOOL_TRUNCATE_NOTICE + ` (${out.length - keep} chars omitted)`

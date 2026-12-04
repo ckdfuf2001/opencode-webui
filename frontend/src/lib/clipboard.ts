@@ -4,13 +4,13 @@ import { containsTruncationNotice } from './truncation'
 /** 잘린 내용(툴 출력·스트림 cap)을 복사했으면 사용자에게 알린다. */
 export function notifyIfTruncated(text: string): void {
   if (containsTruncationNotice(text)) {
-    toast.warning('잘린 내용을 복사했습니다. 전체 내용은 세션 원본에서 확인하세요.')
+    toast.warning('일부만 복사되었습니다. 파일 다운로드하여 확인하세요')
   }
 }
 
 /** 화면에 일부만 표시된(long text 미확장) 상태에서 복사했을 때 호출. */
 export function notifyTruncatedViewCopy(): void {
-  toast.warning('화면에 표시된 앞부분만 복사되었습니다. 전체 보기에서 확인하세요.')
+  toast.warning('일부만 복사되었습니다. 파일 다운로드하여 확인하세요')
 }
 
 /**
