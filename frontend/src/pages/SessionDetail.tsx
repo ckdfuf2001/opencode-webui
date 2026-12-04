@@ -1346,6 +1346,12 @@ export function SessionDetail() {
 
   const [searchParams, setSearchParams] = useSearchParams();
 
+  // 채팅 마크다운 파일 링크 → 세션 파일 탐색기에서 해당 파일 선택
+  const fileFromQuery = searchParams.get('file');
+  useEffect(() => {
+    if (fileFromQuery) setExplorerSelectedPath(fileFromQuery);
+  }, [fileFromQuery]);
+
   // 존재하지 않는 ID로의 반복 range 호출을 막는 가드
   const deepLinkMissRef = useRef<string | null>(null);
   useEffect(() => {

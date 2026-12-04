@@ -4,6 +4,15 @@ export interface SessionFileLink {
   filePath: string
 }
 
+/** assistant가 준 레포 상대 경로를 백엔드가 이해하는 워크스페이스 경로로 바꾼다. */
+export function toWorkspaceFilePath(filePath: string, workspaceRel: string | null | undefined): string {
+  const clean = filePath.replace(/\\/g, '/').replace(/^\/+/, '').replace(/^repos\//, '')
+  if (!workspaceRel) return clean
+  const root = workspaceRel.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  if (!root || clean === root || clean.startsWith(`${root}/`)) return clean
+  return `${root}/${clean}`
+}
+
 /** `/repos/2/sessions/<sid>/scripts/a.md` → 세션 ID + 파일 경로. */
 export function parseSessionFileLink(pathname: string): SessionFileLink | null {
   const clean = pathname.split(/[?#]/)[0]!
