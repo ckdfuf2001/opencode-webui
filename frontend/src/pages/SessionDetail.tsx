@@ -1420,6 +1420,16 @@ export function SessionDetail() {
     setFileBrowserOpen(true)
   }, [repo?.workspaceRel]);
 
+  // 채팅 마크다운의 상대 파일 링크는 기본적으로 우리 파일 탐색기에서 연다.
+  useEffect(() => {
+    const onOpenFile = (e: Event) => {
+      const path = (e as CustomEvent<string>).detail
+      if (typeof path === 'string' && path) void handleFileClick(path)
+    }
+    window.addEventListener('webui:open-file', onOpenFile)
+    return () => window.removeEventListener('webui:open-file', onOpenFile)
+  }, [handleFileClick]);
+
   const handleSessionTitleUpdate = useCallback((newTitle: string) => {
     if (sessionId) {
       updateSession.mutate({ sessionID: sessionId, title: newTitle });

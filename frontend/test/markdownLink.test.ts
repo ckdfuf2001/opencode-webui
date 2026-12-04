@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveMarkdownHref } from '../src/lib/markdownLink'
+import { isRelativeFileHref, resolveMarkdownHref } from '../src/lib/markdownLink'
 
 describe('markdown 상대 링크 해석', () => {
   it('세션 URL 기준으로 상대 경로를 붙인다', () => {
@@ -25,5 +25,20 @@ describe('markdown 상대 링크 해석', () => {
   it('쿼리·프래그먼트가 붙은 상대 링크도 유지한다', () => {
     expect(resolveMarkdownHref('scripts/test.md#L10', '/repos/2/sessions/ses_x'))
       .toBe('/repos/2/sessions/ses_x/scripts/test.md#L10')
+  })
+})
+
+describe('상대 파일 링크 판별', () => {
+  it('레포 상대 파일 경로는 탐색기로 연다', () => {
+    expect(isRelativeFileHref('scripts/test.md')).toBe(true)
+    expect(isRelativeFileHref('./docs/a.md')).toBe(true)
+  })
+
+  it('외부·앵커·세션·절대 링크는 제외한다', () => {
+    expect(isRelativeFileHref('https://example.com/a')).toBe(false)
+    expect(isRelativeFileHref('#top')).toBe(false)
+    expect(isRelativeFileHref('?session=ses_x')).toBe(false)
+    expect(isRelativeFileHref('/repos/2/sessions/ses_x/a.md')).toBe(false)
+    expect(isRelativeFileHref(undefined)).toBe(false)
   })
 })

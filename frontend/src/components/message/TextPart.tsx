@@ -7,7 +7,7 @@ import { rehypeSafeHtml } from '@/lib/rehypeSafeHtml'
 import { Copy, Check } from 'lucide-react'
 import { toast } from 'sonner'
 import { copyTextToClipboard } from '@/lib/clipboard'
-import { resolveMarkdownHref } from '@/lib/markdownLink'
+import { isRelativeFileHref, resolveMarkdownHref } from '@/lib/markdownLink'
 import type { components } from '@/api/opencode-types'
 import 'highlight.js/styles/github-dark.css'
 
@@ -160,7 +160,24 @@ export function TextPart({ part }: TextPartProps) {
         )
       }
       const resolvedHref = resolveMarkdownHref(href, typeof window !== 'undefined' ? window.location.pathname : '')
-      return <a href={resolvedHref ?? href} target="_blank" rel="noopener noreferrer" className="text-primary underline hover:text-primary/80">{children}</a>
+      // 일반 클릭=우리 파일 탐색기에서 열기. Ctrl/Cmd/Shift 클릭=파일 미리보기 링크 유지.
+      const openInExplorer = isRelativeFileHref(href)
+      return (
+        <a
+          href={resolvedHref ?? href}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={openInExplorer ? (e) => {
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+            e.preventDefault()
+            window.dispatchEvent(new CustomEvent('webui:open-file', { detail: href }))
+          } : undefined}
+          className="text-primary underline hover:text-primary/80"
+          title={openInExplorer ? '클릭하면 파일 탐색기에서 열립니다 (Ctrl+클릭: 파일 보기)' : undefined}
+        >
+          {children}
+        </a>
+      )
     }
   }), [])
 

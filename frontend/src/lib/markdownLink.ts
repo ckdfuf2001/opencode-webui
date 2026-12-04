@@ -1,3 +1,9 @@
+/** 채팅의 상대 파일 링크 여부. 일반 클릭은 세션 파일 탐색기로 보낸다. */
+export function isRelativeFileHref(href: string | undefined | null): boolean {
+  if (!href) return false
+  return !/^(?:[a-z][a-z0-9+.-]*:|\/\/|#|\?session=|\/)/i.test(href)
+}
+
 /**
  * 채팅 마크다운의 상대 링크를 현재 세션 경로 기준으로 해석한다.
  * `/repos/2/sessions/ses_x`에서 `scripts/test.md`를 누르면
