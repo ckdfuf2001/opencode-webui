@@ -1346,11 +1346,15 @@ export function SessionDetail() {
 
   const [searchParams, setSearchParams] = useSearchParams();
 
-  // 채팅 마크다운 파일 링크 → 세션 파일 탐색기에서 해당 파일 선택
+  // 채팅 마크다운 파일 링크 → 세션 파일 탐색기에서 해당 파일 선택.
+  // fullscreen=1이면 전체화면 파일 브라우저 시트로 연다 (새 탭에서 링크를 열었을 때).
   const fileFromQuery = searchParams.get('file');
+  const fullscreenFromQuery = searchParams.get('fullscreen') === '1';
   useEffect(() => {
-    if (fileFromQuery) setExplorerSelectedPath(fileFromQuery);
-  }, [fileFromQuery]);
+    if (!fileFromQuery) return;
+    setExplorerSelectedPath(fileFromQuery);
+    if (fullscreenFromQuery) setFileBrowserFullscreenOpen(true);
+  }, [fileFromQuery, fullscreenFromQuery]);
 
   // 존재하지 않는 ID로의 반복 range 호출을 막는 가드
   const deepLinkMissRef = useRef<string | null>(null);

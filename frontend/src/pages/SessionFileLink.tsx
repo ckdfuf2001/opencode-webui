@@ -34,7 +34,7 @@ export function SessionFileLink() {
   useEffect(() => {
     if (!ready || !parsed) return
     const file = wsPath ?? parsed.filePath
-    navigate(`${sessionHref}?file=${encodeURIComponent(file)}`, { replace: true })
+    navigate(`${sessionHref}?file=${encodeURIComponent(file)}&fullscreen=1`, { replace: true })
   }, [ready, parsed, wsPath, sessionHref, navigate])
 
   if (!parsed) {
