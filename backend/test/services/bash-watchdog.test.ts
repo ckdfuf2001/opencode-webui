@@ -161,6 +161,17 @@ describe('bash-watchdog (backend)', () => {
     expect(isBashTimedOut(part({ rawTimeout: timeout, rawStart: at, timeUpdated: at, messageCreated: at }), now)).toBe(true)
   })
 
+  it('기한 만료 시 opencode 세션도 abort해서 서버의 busy를 풀어준다', async () => {
+    const now = Date.now()
+    const running = part({ rawStart: now, timeUpdated: now, messageCreated: now })
+    const abortSession = vi.fn(async () => {})
+    const { deps } = makeDeps({ listBashParts: async () => [running], abortOpencodeSession: abortSession })
+    const wd = createBashWatchdog(deps)
+    wd.arm(running)
+    await vi.advanceTimersByTimeAsync(125_001)
+    expect(abortSession).toHaveBeenCalledWith('s1')
+  })
+
   it('part running 기한 타이머가 만료되면 idle+orphan+abort 하고 clear면 취소된다', async () => {
     const now = Date.now()
     const running = part({ rawStart: now, timeUpdated: now, messageCreated: now })

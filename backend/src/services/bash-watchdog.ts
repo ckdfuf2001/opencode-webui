@@ -60,6 +60,8 @@ export interface BashWatchdogDeps {
   markIdle(sessionId: string): void
   markOrphan(p: BashWatchdogPart): void
   abortInFlight(sessionId: string): void
+  /** opencode 턴 자체를 abort — 안 그러면 서버가 busy로 남는다. */
+  abortOpencodeSession?(sessionId: string): void | Promise<void>
   logInfo(message: string): void
   logWarn(message: string): void
   now(): number
@@ -162,6 +164,7 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
     try { deps.markIdle(sessionId) } catch {}
     try { deps.markOrphan(part) } catch {}
     try { deps.abortInFlight(sessionId) } catch {}
+    try { await deps.abortOpencodeSession?.(sessionId) } catch {}
     emitWebuiEvent('session.turn-end', { sessionId, result: 'timeout' })
     deps.logInfo(`[bash-watchdog] deadline session=${sessionId} part=${partId} tool=bash`)
   }
@@ -274,6 +277,14 @@ export function startBashWatchdog(db: Database): void {
         try {
           sweepAbortTracked(sid)
         } catch {}
+      },
+      abortOpencodeSession: async (sid) => {
+        const base = opencodeServerManager.getUrl()
+        await fetch(`${base}/session/${encodeURIComponent(sid)}/abort`, {
+          method: 'POST',
+          headers: ensureServerAuth({}) as Record<string, string>,
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        })
       },
       logInfo: (msg) => logger.info(msg),
       logWarn: (msg) => logger.warn(msg),
