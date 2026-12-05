@@ -24,6 +24,7 @@ import { createCommandRunRoutes } from './routes/command-runs'
 import { createSearchRoutes } from './routes/search'
 import { createClientLogRoutes } from './routes/client-logs'
 import { createSessionStatusRoutes } from './routes/session-status'
+import { createSessionTrimRoutes } from './routes/session-trim'
 import { createNotifyRoutes } from './routes/notify'
 import { createSessionRepoRoutes } from './routes/session-repos'
 import { createChatQueueRoutes } from './routes/chat-queue'
@@ -328,6 +329,7 @@ app.route('/api/preview', createPreviewRoutes())
 app.route('/api/command-runs', createCommandRunRoutes(db))
 app.route('/api/search', createSearchRoutes(db))
   app.route('/api/session-status', createSessionStatusRoutes(db))
+  app.route('/api/session-trim', createSessionTrimRoutes(db))
   app.route('/api/notify', createNotifyRoutes(db))
   app.route('/api/session-repos', createSessionRepoRoutes(db))
   app.route('/api/chat-queue', createChatQueueRoutes())
