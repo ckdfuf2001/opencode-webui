@@ -11,6 +11,7 @@ import { resolveLiveDirectory, resolveRepoId } from './command-runs'
 import { buildRecall, readRecallPrefs } from './recall'
 import { logger } from '../utils/logger'
 import { formatErrorDetail } from '../utils/error-detail'
+import { isProviderContext400 } from '../lib/provider-error'
 
 let queueDb: Database | null = null
 export function setChatQueueDb(db: Database): void {
@@ -1684,6 +1685,42 @@ async function dispatchQueuedChat(
     return { sent: false, nonRetryable: true, status: 400, detail: providerDetail.slice(0, 300) }
   };
 
+  // provider가 히스토리를 거부한 400: 실패 assistant 스텁을 지우고 compact한 뒤 1회만 재시도.
+  const healProvider400AndRetryOnce = async (providerDetail: string): Promise<DispatchResult> => {
+    try {
+      const recent = await recentSessionMessages(sessionID, 10)
+      const bad = recent?.messages.find((m) => {
+        const err = m.info.error as { data?: { message?: unknown } } | undefined
+        return !!err && isProviderContext400(400, String(err.data?.message ?? ''))
+      })
+      const badId = bad?.info.id
+      if (typeof badId === 'string') {
+        try { await deleteSessionMessage(sessionID, badId) } catch {}
+      }
+      if (chat.model) {
+        const summary = await postSessionSummarize(base, sessionID, directory, chat.model)
+        if (!summary.ok) {
+          logger.warn(`Queued chat provider-400 compact failed for session ${sessionID}: ${summary.detail?.slice(0, 200) ?? summary.status}`)
+        }
+      }
+      const retryRes = await fetch(`${base}/session/${sessionID}/message?directory=${directoryParam}`, {
+        method: 'POST',
+        headers: ensureServerAuth({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(messageBody),
+        signal: combineSendSignal(),
+      })
+      const retryBody = await retryRes.text().catch(() => '')
+      if (!retryRes.ok) {
+        return { sent: false, nonRetryable: true, status: retryRes.status, detail: retryBody.slice(0, 300) }
+      }
+      logger.info(`Queued chat provider-400 heal+compact+retry succeeded for session ${sessionID}`)
+      return { sent: true }
+    } catch (e) {
+      logger.warn(`Queued chat provider-400 heal failed for session ${sessionID}:`, e)
+      return { sent: false, nonRetryable: true, status: 400, detail: providerDetail.slice(0, 300) }
+    }
+  }
+
   const sendRes = await fetch(`${base}/session/${sessionID}/message?directory=${directoryParam}`, {
     method: 'POST',
     headers: ensureServerAuth({ 'Content-Type': 'application/json' }),
@@ -1718,6 +1755,11 @@ async function dispatchQueuedChat(
       finishPendingSkillRun(healed.sent)
       return healed
     }
+    if (isProviderContext400(sendRes.status, body)) {
+      const healed = await healProvider400AndRetryOnce(body)
+      finishPendingSkillRun(healed.sent)
+      return healed
+    }
     finishPendingSkillRun(false)
     return { sent: false, status: sendRes.status }
   }
@@ -1736,6 +1778,11 @@ async function dispatchQueuedChat(
   // 비우고, 에러 표시는 메시지(info.error) + 프론트 토스트가 맡는다.
   // 같은 컨텍스트로 즉시 재시도하면 같은 실패가 반복되므로 자동 재시도 없음.
   const turnError = await checkTurnErrorDetail(sessionID, dispatchStartMs)
+  if (turnError && isProviderContext400(400, turnError.detail)) {
+    const healed = await healProvider400AndRetryOnce(turnError.detail ?? '')
+    finishPendingSkillRun(healed.sent)
+    return healed
+  }
   if (turnError) {
     logger.warn(
       `Queued chat for session ${sessionID} delivered but turn errored (${turnError.name})` +
