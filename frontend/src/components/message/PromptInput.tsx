@@ -239,11 +239,11 @@ const { commands, filterCommands, refreshIfStale, refresh: refreshCommands } = u
   }, [attachedFiles, setChatAttached])
   const { totalTokens, contextLimit, usagePercentage } = useContextUsage(opcodeUrl, sessionID, directory)
   const usage = usagePercentage ?? 0
-  const isContextWarning = usage >= 90 && usage < 95
-  const isContextCritical = usage >= 95
+  const isContextWarning = usage >= 80 && usage < 90
+  const isContextCritical = usage >= 90
   const estimatedInputTokens = Math.ceil(prompt.length / 4)
   const projectedUsage = contextLimit ? ((totalTokens + estimatedInputTokens) / contextLimit) * 100 : 0
-  const willExceed = contextLimit ? projectedUsage >= 95 : false
+  const willExceed = contextLimit ? projectedUsage >= 90 : false
 
   // 파일 파트는 텍스트로 바꿀 때 wsPath(repoA/...) 그대로 넣는다.
   // opencode가 @멘션을 cwd(workspace 루트) 기준으로 해석하므로 repo prefix가 필수.
