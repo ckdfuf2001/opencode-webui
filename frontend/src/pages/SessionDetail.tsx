@@ -776,7 +776,6 @@ export function SessionDetail() {
   const [addRepoOpen, setAddRepoOpen] = useState(false);
   const lastLengthToastRef = useRef<string | null>(null);
   const lastTurnErrorToastRef = useRef<string | null>(null);
-  const handleCompactRef = useRef<() => void>(() => {});
 
   // 응답 완료 똑소리: 카드 상태 기준으로 전환 1회만 재생한다.
   const prevStreamingRef = useRef(false);
@@ -957,7 +956,7 @@ export function SessionDetail() {
   useEffect(() => {
     if (!messages || messages.length === 0) return;
     const last = messages[messages.length - 1] as unknown as {
-      info?: { id?: string; role?: string; error?: { name?: string; data?: { message?: string; statusCode?: number } } };
+      info?: { id?: string; role?: string; error?: { name?: string; data?: { message?: string } } };
     };
     if (last?.info?.role !== 'assistant') return;
     const msgId = last.info?.id;
@@ -970,14 +969,6 @@ export function SessionDetail() {
     lastTurnErrorToastRef.current = msgId;
     const detail = typeof err.data?.message === 'string' ? err.data.message : '';
     const isConnect = /cannot connect|unable to connect|typo in the url|ECONN|ENOTFOUND|EAI_AGAIN|fetch failed|network|socket|timeout|timed out/i.test(`${name} ${detail}`);
-    // 제공자가 400으로 거부하면 대부분 컨텍스트가 너무 큰 경우다. 자동 compact를
-    // 맨 앞에 넣어 다음 턴이 정리된 히스토리로 시작하게 하고, 원인을 분명히 알린다.
-    const isProvider400 = err.data?.statusCode === 400 && /provider returned error|context|too long|too large/i.test(detail);
-    if (isProvider400) {
-      showToast.error('컨텍스트가 너무 커서 요청이 거부되었습니다. 세션을 자동으로 compact합니다.', { duration: 8000 });
-      handleCompactRef.current();
-      return;
-    }
     showToast.error(
       isConnect
         ? `opencode 연결 실패 (${name})${detail ? ` — ${detail.slice(0, 300)}` : ''} — 네트워크·엔드포인트 확인 후 compact·truncate로 컨텍스트를 줄이고 재시도하세요.`
@@ -1073,7 +1064,6 @@ export function SessionDetail() {
       setIsCompacting(false);
     }
   }, [sessionId, ctx.currentModel, messages, enqueueOp, repoDirectory]);
-  useEffect(() => { handleCompactRef.current = handleCompact; }, [handleCompact]);
 
   const handleAutoTruncate = useCallback(async () => {
     if (!messages || !sessionId) return;
