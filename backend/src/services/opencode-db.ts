@@ -157,6 +157,58 @@ export async function truncateSessionMessages(
   }
 }
 
+/** 오래된 히스토리만 잘라내고 기준 메시지 이후(최근)는 유지한다. 같은 세션 ID를 살린다. */
+export async function trimSessionMessagesBefore(
+  sessionId: string,
+  cursorMessageId: string,
+): Promise<TruncateResult | null> {
+  const dbPath = await getOpenCodeDbPath()
+  if (!dbPath) return null
+  const db = new Database(dbPath)
+  try {
+    db.exec('PRAGMA busy_timeout = 5000')
+    const cursor = db
+      .query('SELECT time_created FROM message WHERE session_id = ? AND id = ?')
+      .get(sessionId, cursorMessageId) as { time_created: number } | null
+    if (!cursor) {
+      const remaining = db.query('SELECT id FROM message WHERE session_id = ?').all(sessionId) as { id: string }[]
+      return { messagesRemoved: 0, partsRemoved: 0, eventsRemoved: 0, todoRemoved: 0, remainingMessages: remaining.length }
+    }
+    const cursorTime = cursor.time_created
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      const oldIds = (db
+        .query<{ id: string }, [string, number]>('SELECT id FROM message WHERE session_id = ? AND time_created < ?')
+        .all(sessionId, cursorTime) as { id: string }[]).map((r) => r.id)
+      let messagesRemoved = 0
+      let partsRemoved = 0
+      if (oldIds.length > 0) {
+        const partResult = db
+          .query<{ changes: number }, string[]>('DELETE FROM part WHERE message_id IN (SELECT value FROM json_each(?))')
+          .run(JSON.stringify(oldIds))
+        partsRemoved = Number(partResult.changes ?? 0)
+        const msgResult = db
+          .query<{ changes: number }, string[]>('DELETE FROM message WHERE session_id = ? AND id IN (SELECT value FROM json_each(?))')
+          .run(sessionId, JSON.stringify(oldIds))
+        messagesRemoved = Number(msgResult.changes ?? 0)
+      }
+      if (db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_input'").get()) {
+        db.query('DELETE FROM session_input WHERE session_id = ?').run(sessionId)
+      }
+      const remaining = db.query('SELECT id FROM message WHERE session_id = ?').all(sessionId) as { id: string }[]
+      recomputeSessionMeta(db, sessionId, cursorTime)
+      db.exec('COMMIT')
+      logger.info(`Trimmed session ${sessionId} before ${cursorMessageId}: removed ${messagesRemoved} messages, ${partsRemoved} parts`)
+      return { messagesRemoved, partsRemoved, eventsRemoved: 0, todoRemoved: 0, remainingMessages: remaining.length }
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  } finally {
+    db.close()
+  }
+}
+
 /**
  * Recompute the session-level aggregate (cost, token counts, updated time)
  * from the currently remaining messages in the session.
