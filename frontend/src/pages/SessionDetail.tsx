@@ -1,5 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { retryKey } from "@/hooks/useServerEvents";
+import { formatRetryBanner } from "@/lib/retryBanner";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { getRepo } from "@/api/repos";
@@ -743,6 +745,11 @@ export function SessionDetail() {
   const { data: session, isLoading: sessionLoading } = useSession(opcodeUrl, sessionId, repoDirectory);
   useReconcileOrphanedStreams(opcodeUrl, repoDirectory);
   const abortSession = useAbortSession(opcodeUrl, repoDirectory);
+  const retryInfo = useQuery({
+    queryKey: retryKey(sessionId ?? ''),
+    queryFn: () => null as { sessionId: string; attempt: number; message: string; next: number } | null,
+    enabled: false,
+  }).data;
   const updateSession = useUpdateSession(opcodeUrl, repoDirectory);
   const truncateSession = useTruncateSession(opcodeUrl, repoDirectory);
   const ctx = useContextUsage(opcodeUrl, sessionId, repoDirectory);
@@ -1776,6 +1783,26 @@ if (results.length > 0) {
           >
             New Session
           </button>
+        </div>
+      )}
+
+      {retryInfo && (
+        <div className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-amber-700 dark:text-amber-300">
+          <div className="flex items-center gap-2 text-xs">
+            <span className="font-semibold">재시도 대기</span>
+            <span className="min-w-0 flex-1 break-words">
+              {formatRetryBanner(retryInfo.message, retryInfo.next, retryInfo.attempt, Date.now())}
+            </span>
+            <button
+              onClick={() => { if (sessionId) abortSession.mutate(sessionId) }}
+              className="shrink-0 rounded border border-amber-500/40 px-2 py-0.5 hover:bg-amber-500/20"
+            >
+              중단
+            </button>
+          </div>
+          <p className="mt-1 break-all font-mono text-[11px] opacity-80">{retryInfo.message}</p>
+          <p className="text-[11px] opacity-80">재시도 #{retryInfo.attempt}</p>
+          <p className="text-[11px] opacity-80">다른 모델을 선택하면 대기 없이 바로 다시 시도할 수 있습니다.</p>
         </div>
       )}
 

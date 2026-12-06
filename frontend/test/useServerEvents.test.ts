@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { applyServerEvent } from '../src/hooks/useServerEvents'
+import { applyServerEvent, retryKey } from '../src/hooks/useServerEvents'
 
 function fakeClient(initial: Record<string, unknown> = {}) {
   const data = new Map<string, unknown>(Object.entries(initial))
@@ -41,6 +41,14 @@ describe('server event apply', () => {
       expect(opts.predicate?.({ queryKey: ['opencode', 'messages', 'url', 's1', '/repo', 60] })).toBe(true)
       expect(opts.predicate?.({ queryKey: ['opencode', 'messages', 'url', 's2', '/repo', 60] })).toBe(false)
     }
+  })
+
+  it('session.retry는 캐시에 저장하고 idle이 지운다', () => {
+    const qc = fakeClient()
+    applyServerEvent(qc as never, 'session.retry', { sessionId: 's1', attempt: 2, message: 'Free usage exceeded', next: 1234 })
+    expect(qc.data.get(JSON.stringify(retryKey('s1')))).toMatchObject({ attempt: 2, message: 'Free usage exceeded' })
+    applyServerEvent(qc as never, 'session.status', { sessionId: 's1', status: 'idle' })
+    expect(qc.data.get(JSON.stringify(retryKey('s1')))).toBeNull()
   })
 
   it('snapshot은 상태 목록 전체를 교체한다', () => {

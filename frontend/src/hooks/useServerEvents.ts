@@ -7,6 +7,7 @@ export type ServerEventName =
   | 'snapshot'
   | 'session.status'
   | 'session.turn-end'
+  | 'session.retry'
   | 'tool.ended'
   | 'messages.changed'
   | 'opencode.health'
@@ -15,12 +16,14 @@ const EVENT_NAMES: ServerEventName[] = [
   'snapshot',
   'session.status',
   'session.turn-end',
+  'session.retry',
   'tool.ended',
   'messages.changed',
   'opencode.health',
 ]
 const STATUS_KEY = ['session-status-db']
 const HEALTH_KEY = ['opencode-health']
+export const retryKey = (sessionId: string) => ['session-retry', sessionId]
 const RECONNECT_DEADLINE_MS = 45_000
 
 type Payload = Record<string, unknown>
@@ -64,11 +67,35 @@ export function applyServerEvent(queryClient: QueryClient, name: ServerEventName
     if (Array.isArray(payload.sessions)) {
       queryClient.setQueryData<SessionStatusEntry[]>(STATUS_KEY, payload.sessions as SessionStatusEntry[])
     }
+    if (Array.isArray(payload.retries)) {
+      for (const r of payload.retries as Array<{ sessionId?: unknown; attempt?: unknown; message?: unknown; next?: unknown }>) {
+        if (typeof r.sessionId !== 'string') continue
+        queryClient.setQueryData(retryKey(r.sessionId), {
+          sessionId: r.sessionId,
+          attempt: Number(r.attempt ?? 1),
+          message: String(r.message ?? ''),
+          next: Number(r.next ?? Date.now()),
+        })
+      }
+    }
     queryClient.setQueryData<boolean>(HEALTH_KEY, payload.health === 'up')
+    return
+  }
+  if (name === 'session.retry') {
+    if (typeof payload.sessionId !== 'string') return
+    queryClient.setQueryData(retryKey(payload.sessionId), {
+      sessionId: payload.sessionId,
+      attempt: Number(payload.attempt ?? 1),
+      message: String(payload.message ?? ''),
+      next: Number(payload.next ?? Date.now()),
+    })
     return
   }
   if (name === 'session.status') {
     applyStatus(queryClient, payload)
+    if (payload.status === 'idle' && typeof payload.sessionId === 'string') {
+      queryClient.setQueryData(retryKey(payload.sessionId), null)
+    }
     return
   }
   if (name === 'opencode.health') {
