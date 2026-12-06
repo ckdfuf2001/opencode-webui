@@ -1399,3 +1399,20 @@
 - 결정(2): `응답에서 일치`처럼 사용자 히트가 없는 검색 턴은 순번을 붙이지 않는다.
   순번은 화면 표시용이며 선택·이동·범위 선택 동작에는 영향을 주지 않는다.
 - 검증: frontend tsc clean, eslint 0 problems, encoding strict clean.
+
+## D102 opencode retry 상태 표시 (2026-12-06)
+- 실측 원문: opencode v1의 `session.status` payload는
+  `{ type: "retry", attempt, message, next }`이며, 무료 한도 소진 시
+  `message`는 `Free usage exceeded, add credits https://opencode.ai/zen` 형태다.
+  PR #46994/#49195에서 v1은 재시도를 멈추고 Go upsell status를 남긴다.
+- 결정(1): 백엔드는 retry를 세션별 메모리 저장(`lib/retry-store.ts`)에 보관하고
+  `/api/events` snapshot과 `session.retry` 이벤트로 프론트에 전달한다. busy는 유지하고
+  idle/error에서 비운다. 폴링은 추가하지 않는다.
+- 결정(2): 프론트는 주황 배너로 "오늘의 무료 한도를 소진했습니다. HH:MM에
+  초기화될 예정입니다"(날짜가 다르면 "내일 HH:MM")와 원문 message, `재시도 #N`,
+  [중단] 버튼, 다른 모델 안내를 표시한다. 카운트다운은 두지 않는다.
+- 결정(3): 공식은 카운트다운만 표시하지만 우리는 초기화 **예정 시각**을 표시한다.
+  `next`는 retry-after 기반이라 실제 초기화 시각과 다를 수 있다.
+- red 원문: `Cannot find module '../src/lib/retryBanner'` / `Cannot find module
+  '../src/services/session-events'` — 테스트 3건+2건 실패 후 구현.
+- 검증: 관련 테스트 16건 green, frontend tsc clean, 신규 eslint 0.
