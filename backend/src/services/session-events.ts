@@ -10,7 +10,7 @@ import { resolveRepoId } from './command-runs'
 import { armBashWatchdog, clearBashWatchdog } from './bash-watchdog'
 import { getSessionStatusRow, markSessionStatusIdle, upsertSessionStatus } from '../db/session-status-queries'
 import { logger } from '../utils/logger'
-import { clearRetry, setRetry } from '../lib/retry-store'
+import { clearRetry, setRetry, type RetryState } from '../lib/retry-store'
 
 export type { SseSubscriber }
 
@@ -67,6 +67,23 @@ function retryFrom(props: Props): RetryState | null {
   const sessionId = sessionIdOf(props)
   if (!sessionId || !Number.isFinite(attempt) || !Number.isFinite(next)) return null
   return { sessionId, attempt, message, next }
+}
+
+/** v2는 retry를 part(type:"retry", attempt, error, time.created)로 보낸다. */
+function retryFromPart(part: Record<string, unknown>, sessionId: string): RetryState | null {
+  if (part.type !== 'retry') return null
+  const attempt = Number(part.attempt)
+  const err = (part.error ?? {}) as {
+    message?: unknown
+    data?: { message?: unknown; responseHeaders?: Record<string, string> }
+  }
+  const message = String(err.data?.message ?? err.message ?? '')
+  const created = Number((part.time as { created?: unknown } | undefined)?.created ?? Date.now())
+  const headers = err.data?.responseHeaders ?? {}
+  const ms = Number(headers['retry-after-ms'])
+  const seconds = Number(headers['retry-after'])
+  const wait = Number.isFinite(ms) ? ms : Number.isFinite(seconds) ? seconds * 1000 : 0
+  return { sessionId, attempt, message, next: created + wait }
 }
 
 /** opencode /event payload를 받아 DB 배지 상태와 WebUI 이벤트를 갱신한다. */
@@ -130,6 +147,12 @@ export function handleSessionEvent(
     } | undefined
     const partId = typeof part?.id === 'string' ? part.id : ''
     const messageId = typeof part?.messageID === 'string' ? part.messageID : ''
+    const v2Retry = part ? retryFromPart(part as Record<string, unknown>, sessionId) : null
+    if (v2Retry) {
+      setRetry(v2Retry)
+      emitWebuiEvent('session.retry', v2Retry)
+      return
+    }
     if (partId && messageId && part?.tool === 'bash' && part.type === 'tool') {
       const status = part.state?.status
       if (status === 'running') {

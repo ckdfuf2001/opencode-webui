@@ -38,7 +38,7 @@ vi.mock('../../src/db/command-run-queries', () => ({ listCommandRunsBySession: v
 vi.mock('../../src/services/command-runs', () => ({ resolveRepoId: vi.fn(() => null) }))
 
 import { handleSessionEvent } from '../../src/services/session-events'
-import { listRetries } from '../../src/lib/retry-store'
+import { clearRetry, listRetries } from '../../src/lib/retry-store'
 
 const db = {} as Database
 const deps = { now: () => 1000 }
@@ -50,6 +50,7 @@ function payload(type: string, properties: Record<string, unknown>) {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.row.mockReturnValue({ status: 'idle' })
+  clearRetry('s1')
 })
 
 describe('session-events 핸들러', () => {
@@ -92,6 +93,22 @@ describe('session-events 핸들러', () => {
     const retry = { sessionId: 's1', attempt: 2, message: 'Free usage exceeded', next: 1234 }
     expect(mocks.emit).toHaveBeenCalledWith('session.retry', retry)
     expect(listRetries()).toEqual([retry])
+  })
+
+  it('v2 retry part도 배너용 retry로 저장한다', () => {
+    handleSessionEvent(db, 'message.part.updated', payload('message.part.updated', {
+      sessionID: 's1',
+      part: {
+        id: 'prt_retry', messageID: 'm1', type: 'retry', attempt: 3,
+        error: { name: 'APIError', data: { message: 'Free usage exceeded, add credits https://opencode.ai/zen', responseHeaders: { 'retry-after': '3600' } } },
+        time: { created: 1000 },
+      },
+    }), '/repo', deps)
+    expect(listRetries()).toEqual([{
+      sessionId: 's1', attempt: 3,
+      message: 'Free usage exceeded, add credits https://opencode.ai/zen',
+      next: 1000 + 3_600_000,
+    }])
   })
 
   it('idle이 오면 retry를 비운다', () => {
