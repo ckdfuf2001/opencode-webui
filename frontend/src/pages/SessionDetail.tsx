@@ -1763,6 +1763,11 @@ if (results.length > 0) {
         onSessionTitleUpdate={handleSessionTitleUpdate}
         onNavOpen={() => setNavOpen(true)}
       />
+      <div className="flex min-h-0 flex-1">
+      {navOpen && (
+        <NavigationPanel docked open onClose={() => setNavOpen(false)} onNewRepo={() => setAddRepoOpen(true)} />
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {ctx.contextLimit != null && (ctx.usagePercentage ?? 0) >= 90 && (
         <div className={`px-4 py-1.5 text-xs flex items-center gap-2 border-b shrink-0 ${(ctx.usagePercentage ?? 0) >= 95 ? 'bg-red-500/10 border-red-500/30 text-red-400' : 'bg-yellow-500/10 border-yellow-500/30 text-yellow-600 dark:text-yellow-400'}`}>
           <span className="flex-1 min-w-0 truncate">
@@ -1977,6 +1982,8 @@ if (results.length > 0) {
           />
         )}
       </div>
+      </div>
+      </div>
 
 <FileBrowserSheet
           isOpen={fileBrowserFullscreenOpen}
@@ -2066,7 +2073,7 @@ if (results.length > 0) {
         sessionId={sessionId}
       />
 
-      <NavigationPanel open={navOpen} onClose={() => setNavOpen(false)} onNewRepo={() => setAddRepoOpen(true)} />
+
       <AddRepoDialog open={addRepoOpen} onOpenChange={setAddRepoOpen} />
 
       <Dialog open={lengthModal.open} onOpenChange={(o) => setLengthModal({ open: o, messageId: o ? lengthModal.messageId : null })}>

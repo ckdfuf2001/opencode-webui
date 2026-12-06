@@ -7,15 +7,33 @@ interface NavigationPanelProps {
   open: boolean
   onClose: () => void
   onNewRepo?: () => void
+  /** true면 레이아웃에 붙는 좌측 패널(오버레이/백드롭 없음). */
+  docked?: boolean
 }
 
-export function NavigationPanel({ open, onClose, onNewRepo }: NavigationPanelProps) {
+export function NavigationPanel({ open, onClose, onNewRepo, docked = false }: NavigationPanelProps) {
   useEffect(() => {
     const h = () => { if (open) onClose() }
     window.addEventListener('global-escape-close', h as EventListener)
     return () => window.removeEventListener('global-escape-close', h as EventListener)
   }, [open, onClose])
   if (!open) return null
+
+  if (docked) {
+    return (
+      <aside className="flex h-full w-[320px] shrink-0 flex-col border-r border-border bg-background">
+        <div className="flex items-center justify-between px-3 py-3 border-b border-border flex-shrink-0">
+          <h2 className="text-sm font-semibold">Workspace</h2>
+          <Button variant="ghost" size="icon" onClick={onClose} className="h-8 w-8">
+            <X className="w-4 h-4" />
+          </Button>
+        </div>
+        <div className="flex-1 overflow-y-auto">
+          <NavigationTree onNavigate={onClose} onNewRepo={onNewRepo} />
+        </div>
+      </aside>
+    )
+  }
 
   return (
     <div className="fixed inset-0 z-40" style={{ pointerEvents: open ? 'auto' : 'none' }}>
