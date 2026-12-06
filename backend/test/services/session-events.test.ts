@@ -38,6 +38,7 @@ vi.mock('../../src/db/command-run-queries', () => ({ listCommandRunsBySession: v
 vi.mock('../../src/services/command-runs', () => ({ resolveRepoId: vi.fn(() => null) }))
 
 import { handleSessionEvent } from '../../src/services/session-events'
+import { listRetries } from '../../src/lib/retry-store'
 
 const db = {} as Database
 const deps = { now: () => 1000 }
@@ -81,6 +82,24 @@ describe('session-events 핸들러', () => {
     handleSessionEvent(db, 'message.part.updated', payload('message.part.updated', { sessionID: 's1', part: done }), '/repo', deps)
     expect(mocks.clear).toHaveBeenCalledWith('s1', 'p1')
     expect(mocks.emit).toHaveBeenCalledWith('tool.ended', { sessionId: 's1', partId: 'p1', tool: 'bash', status: 'completed' })
+  })
+
+  it('session.status retry는 보관하고 이벤트로 발행한다', () => {
+    handleSessionEvent(db, 'session.status', payload('session.status', {
+      sessionID: 's1',
+      status: { type: 'retry', attempt: 2, message: 'Free usage exceeded', next: 1234 },
+    }), '/repo', deps)
+    const retry = { sessionId: 's1', attempt: 2, message: 'Free usage exceeded', next: 1234 }
+    expect(mocks.emit).toHaveBeenCalledWith('session.retry', retry)
+    expect(listRetries()).toEqual([retry])
+  })
+
+  it('idle이 오면 retry를 비운다', () => {
+    handleSessionEvent(db, 'session.status', payload('session.status', {
+      sessionID: 's1', status: { type: 'retry', attempt: 1, message: 'Rate limit', next: 1234 },
+    }), '/repo', deps)
+    handleSessionEvent(db, 'session.idle', payload('session.idle', { sessionID: 's1' }), '/repo', deps)
+    expect(listRetries()).toEqual([])
   })
 
   it('message.updated assistant 완료는 messages.changed를 발행한다', async () => {

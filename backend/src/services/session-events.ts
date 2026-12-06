@@ -10,6 +10,7 @@ import { resolveRepoId } from './command-runs'
 import { armBashWatchdog, clearBashWatchdog } from './bash-watchdog'
 import { getSessionStatusRow, markSessionStatusIdle, upsertSessionStatus } from '../db/session-status-queries'
 import { logger } from '../utils/logger'
+import { clearRetry, setRetry } from '../lib/retry-store'
 
 export type { SseSubscriber }
 
@@ -56,6 +57,18 @@ function statusTypeOf(props: Props): string {
 const lastIdleAt = new Map<string, number>()
 const pendingResults = new Map<string, string>()
 
+function retryFrom(props: Props): RetryState | null {
+  const raw = props.status && typeof props.status === 'object'
+    ? props.status as Record<string, unknown>
+    : props
+  const attempt = Number(raw.attempt)
+  const next = Number(raw.next)
+  const message = typeof raw.message === 'string' ? raw.message : ''
+  const sessionId = sessionIdOf(props)
+  if (!sessionId || !Number.isFinite(attempt) || !Number.isFinite(next)) return null
+  return { sessionId, attempt, message, next }
+}
+
 /** opencode /event payload를 받아 DB 배지 상태와 WebUI 이벤트를 갱신한다. */
 export function handleSessionEvent(
   db: Database,
@@ -78,6 +91,16 @@ export function handleSessionEvent(
   const dir = directoryOf(props, directory)
   const statusType = statusTypeOf(props)
 
+  if (type === 'session.status' && statusType === 'retry') {
+    const retry = retryFrom(props)
+    if (retry) {
+      // busy는 유지한 채 retry 정보를 따로 보관한다. idle/error/abort에서 비운다.
+      setRetry(retry)
+      emitWebuiEvent('session.retry', retry)
+    }
+    return
+  }
+
   if (type === 'session.status' && statusType === 'busy') {
     const existing = getSessionStatusRow(db, sessionId)
     upsertSessionStatus(db, {
@@ -94,6 +117,7 @@ export function handleSessionEvent(
   }
 
   if (type === 'session.error') {
+    clearRetry(sessionId)
     const error = props.error as { name?: unknown } | undefined
     pendingResults.set(sessionId, error?.name === 'MessageAbortedError' ? 'aborted' : 'error')
     return
@@ -140,6 +164,7 @@ export function handleSessionEvent(
   if (!idleEvent) return
   const now = deps.now()
   const previousStatus = getSessionStatusRow(db, sessionId)?.status ?? 'idle'
+  clearRetry(sessionId)
   const last = lastIdleAt.get(sessionId)
   if (previousStatus === 'idle' && last != null && now - last < 2_000) return
   const wasBusy = previousStatus === 'busy'

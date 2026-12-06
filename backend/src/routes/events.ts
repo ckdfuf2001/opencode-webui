@@ -3,6 +3,7 @@ import type { Database } from 'bun:sqlite'
 import { webuiEventBus, type WebuiEvent } from '../services/event-bus'
 import { listSessionStatus } from '../db/session-status-queries'
 import { opencodeServerManager } from '../services/opencode-single-server'
+import { listRetries } from '../lib/retry-store'
 
 type PingSink = () => void
 const pingSinks = new Set<PingSink>()
@@ -43,6 +44,7 @@ export function createEventsRoutes(db: Database, opts: EventsRouteOptions = {}) 
     return {
       sessions,
       pendingPermissions: sessions.reduce((sum, s) => sum + (s.pendingPermissions ?? 0), 0),
+      retries: listRetries(),
       health,
     }
   }
