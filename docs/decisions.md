@@ -1415,4 +1415,8 @@
   `next`는 retry-after 기반이라 실제 초기화 시각과 다를 수 있다.
 - red 원문: `Cannot find module '../src/lib/retryBanner'` / `Cannot find module
   '../src/services/session-events'` — 테스트 3건+2건 실패 후 구현.
-- 검증: 관련 테스트 16건 green, frontend tsc clean, 신규 eslint 0.
+- 결정(4): v2(2.0 브랜치)는 `session.status` 대신 `message.part.updated`의
+  `type:"retry"` part(`attempt`, `error`, `time.created`)로 온다. `retry-after`/
+  `retry-after-ms` 헤더로 `next`를 계산해 동일한 배너 경로로 합친다. v1 payload와
+  함께 지원하며 idle에서 둘 다 비운다.
+- 검증: 관련 테스트 17건 green, frontend tsc clean, 신규 eslint 0.
