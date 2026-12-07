@@ -1419,4 +1419,7 @@
   `type:"retry"` part(`attempt`, `error`, `time.created`)로 온다. `retry-after`/
   `retry-after-ms` 헤더로 `next`를 계산해 동일한 배너 경로로 합친다. v1 payload와
   함께 지원하며 idle에서 둘 다 비운다.
-- 검증: 관련 테스트 17건 green, frontend tsc clean, 신규 eslint 0.
+- 결정(5): 배너는 한 줄 요약(`원인 — HH:MM 재시도/초기화 · 다른 모델 추천 (#N)`)만
+  표시하고 긴 원문은 `title` 툴팁으로 옮긴다. 오류 원문은 대부분 길어 화면을
+  가리므로 짧은 라벨(연결 끊김/요청 제한/무료 한도 소진)로 분류한다.
+- 검증: 관련 테스트 19건 green, frontend tsc clean, 신규 eslint 0.
