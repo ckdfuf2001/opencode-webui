@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { retryKey } from "@/hooks/useServerEvents";
-import { formatRetryBanner } from "@/lib/retryBanner";
+import { retrySummary } from "@/lib/retryBanner";
 import { useParams, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { getRepo } from "@/api/repos";
@@ -1782,11 +1782,14 @@ if (results.length > 0) {
       )}
 
       {retryInfo && (
-        <div className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-amber-700 dark:text-amber-300">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="font-semibold">재시도 대기</span>
-            <span className="min-w-0 flex-1 break-words">
-              {formatRetryBanner(retryInfo.message, retryInfo.next, retryInfo.attempt, Date.now())}
+        <div className="shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+          <div className="flex items-center gap-2">
+            <span className="font-semibold">재시도</span>
+            <span
+              className="min-w-0 flex-1 truncate"
+              title={retryInfo.message}
+            >
+              {retrySummary(retryInfo.message, retryInfo.next, retryInfo.attempt, Date.now())}
             </span>
             <button
               onClick={() => { if (sessionId) abortSession.mutate(sessionId) }}
@@ -1795,9 +1798,6 @@ if (results.length > 0) {
               중단
             </button>
           </div>
-          <p className="mt-1 break-all font-mono text-[11px] opacity-80">{retryInfo.message}</p>
-          <p className="text-[11px] opacity-80">재시도 #{retryInfo.attempt}</p>
-          <p className="text-[11px] opacity-80">다른 모델을 선택하면 대기 없이 바로 다시 시도할 수 있습니다.</p>
         </div>
       )}
 
