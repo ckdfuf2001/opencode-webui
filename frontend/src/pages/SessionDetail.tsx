@@ -820,8 +820,6 @@ export function SessionDetail() {
     // cancel/abort 시에도 완료음 재생 — was가 true였다면 streaming이 꺼질 때(또는 abort 직후) 모두 재생
     const aborted = sessionId ? isRecentlyAborted(sessionId) : false;
     const isCancel = aborted;
-    const canSound = shouldPlaySound(sessionId, isCancel, preferences ?? {}, repoId, overrideSource);
-    const canPush = shouldPush(sessionId, preferences ?? {}, repoId, overrideSource);
     if (was && (!isStreaming || aborted)) {
       // 첫 채팅 등에서 polling/SSE 경합으로 isStreaming이 잠깐 false→true로 튀는 경우 이중 트리거 방지 — 800ms 디바운스
       const debounce = setTimeout(() => {
@@ -856,16 +854,8 @@ export function SessionDetail() {
               if (statuses?.some((s) => s.sessionId === sessionId && s.status === 'busy') === true) return;
             } catch {}
           }
-          if (canSound) void playCompletionTick();
-          if (canPush) {
-            const title = isCancel ? '응답이 취소되었습니다' : '응답이 완료되었습니다'
-            const curRepo = repoRef.current
-            const curSession = sessionRef.current as unknown as { title?: string } | undefined
-            const repoLabel = curRepo ? (curRepo.repoUrl ? curRepo.repoUrl.split("/").pop()?.replace(".git","") || curRepo.localPath : curRepo.localPath) : (repoId ? `repo ${repoId}` : 'Workspace');
-            const sessLabel = curSession?.title || 'Untitled Session';
-            const body = `${repoLabel} · ${sessLabel}`;
-            sendPushNotification(title, { body, tag: sessionId }, id ? `/repos/${id}/sessions/${sessionId}` : `/session/${sessionId}`, preferences?.pushNotificationDuration ?? 0)
-          }
+          // 완료 소리/푸시는 전역 /api/events의 session.turn-end가 담당한다.
+          // 이 effect는 활성 세션 화면에서만 돌아 비활성 창에서 알림이 누락됐다.
         })();
       }, 800);
       // 빈 응답 휴리스틱 토스트는 제거함.

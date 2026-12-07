@@ -2,6 +2,9 @@ import { useEffect } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { API_BASE_URL } from '@/config'
 import type { SessionStatusEntry } from '@/api/session-status'
+import { useSettings } from './useSettings'
+import { playCompletionTick } from '@/lib/sounds'
+import { sendPushNotification, shouldPlaySound, shouldPush } from '@/lib/notifications'
 
 export type ServerEventName =
   | 'snapshot'
@@ -37,6 +40,31 @@ function payloadOf(e: Event): Payload {
   } catch {
     return {}
   }
+}
+
+/** 전역 이벤트로 오는 턴 종료에 소리/푸시를 붙인다 (활성 창 여부와 무관). */
+type NotifyPrefs = {
+  completionSoundEnabled?: boolean
+  completionSoundOnCancel?: boolean
+  pushNotificationEnabled?: boolean
+  pushNotificationDuration?: number
+}
+
+async function notifyCompletion(
+  queryClient: QueryClient,
+  prefs: NotifyPrefs,
+  sessionId: string,
+  result: string,
+): Promise<void> {
+  const statuses = queryClient.getQueryData<SessionStatusEntry[]>(STATUS_KEY)
+  const repoId = statuses?.find((s) => s.sessionId === sessionId)?.repoId ?? undefined
+  const isCancel = result === 'aborted' || result === 'error'
+  if (shouldPlaySound(sessionId, isCancel, prefs, repoId)) void playCompletionTick()
+  if (!shouldPush(sessionId, prefs, repoId)) return
+  const title = isCancel ? '응답이 취소되었습니다' : '응답이 완료되었습니다'
+  const body = `세션 ${sessionId.slice(0, 8)}`
+  const path = repoId != null ? `/repos/${repoId}/sessions/${sessionId}` : `/session/${sessionId}`
+  await sendPushNotification(title, { body, tag: sessionId }, path, prefs.pushNotificationDuration ?? 0)
 }
 
 function applyStatus(queryClient: QueryClient, payload: Payload): void {
@@ -116,6 +144,7 @@ export function applyServerEvent(queryClient: QueryClient, name: ServerEventName
 /** /api/events 단일 구독. 기존 상태/헬스 폴러는 그대로 두고 이벤트로 즉시 갱신만 한다. */
 export function useServerEvents(): void {
   const queryClient = useQueryClient()
+  const { preferences } = useSettings()
 
   useEffect(() => {
     let source: EventSource | null = null
@@ -136,7 +165,11 @@ export function useServerEvents(): void {
     for (const name of EVENT_NAMES) {
       listeners.set(name, (e: Event) => {
         arm()
-        applyServerEvent(queryClient, name, payloadOf(e))
+        const data = payloadOf(e)
+        applyServerEvent(queryClient, name, data)
+        if (name === 'session.turn-end' && typeof data.sessionId === 'string') {
+          void notifyCompletion(queryClient, preferences ?? {}, data.sessionId, String(data.result ?? 'completed'))
+        }
       })
     }
 
@@ -167,5 +200,5 @@ export function useServerEvents(): void {
       window.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', onOnline)
     }
-  }, [queryClient])
+  }, [queryClient, preferences])
 }
