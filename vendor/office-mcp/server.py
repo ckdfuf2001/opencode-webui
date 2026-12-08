@@ -2826,7 +2826,7 @@ def collab_doc_replace(path: str, old: str, new: str, replace_all: bool = True) 
             return {"ok": False, "error": {"type": "NoMatch", "message": f"Text not found: {old}"}}
         seq = _next_ai_seq([c.text for c in doc.comments])
         doc.comments.add_comment(
-            f"AI #{seq}: collab_doc_replace '{old}' -> '{new}' ({count}회)",
+            f"AI #{seq} [{time.strftime('%Y-%m-%d %H:%M:%S')}]: collab_doc_replace '{old}' -> '{new}' ({count}회)",
             author="AI",
             initials="AI",
         )
@@ -2867,7 +2867,10 @@ def collab_xlsx_set_cell(path: str, sheet: str, cell_ref: str, value: Any) -> di
             if cell.comment
         ]
         seq = _next_ai_seq(existing)
-        ws[cell_ref].comment = Comment(f"AI #{seq}: collab_xlsx_set_cell {cell_ref} = {value!r}", "AI")
+        ws[cell_ref].comment = Comment(
+            f"AI #{seq} [{time.strftime('%Y-%m-%d %H:%M:%S')}]: collab_xlsx_set_cell {cell_ref} = {value!r}",
+            "AI",
+        )
         out = io.BytesIO()
         wb.save(out)
         return _collab_save(target, out.getvalue(), str(session.get("lastHash") or ""), str(session["roomId"]), str(session["epoch"]))

@@ -195,6 +195,7 @@ class TestCollabTools:
         saved = docx.Document(io.BytesIO(base64.b64decode(calls[-1][2]["bytesB64"])))
         notes = [c.text for c in saved.comments]
         assert any("AI #1" in t and "collab_doc_replace" in t for t in notes)
+        assert any(re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", t) for t in notes)
 
     def test_collab_xlsx_set_cell_leaves_numbered_comment(self, monkeypatch, tmp_path):
         from openpyxl import Workbook
@@ -221,6 +222,7 @@ class TestCollabTools:
         saved = load_workbook(io.BytesIO(base64.b64decode(calls[-1][2]["bytesB64"])))
         assert "AI #1" in (saved["Sheet"]["B2"].comment.text or "")
         assert "collab_xlsx_set_cell" in (saved["Sheet"]["B2"].comment.text or "")
+        assert re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", saved["Sheet"]["B2"].comment.text or "")
 
 
 class _FakeHttpResponse:
