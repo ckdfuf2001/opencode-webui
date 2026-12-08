@@ -266,15 +266,26 @@ class BridgeClient:
         if self._process is not None and self._process.poll() is None:
             return
 
-        command = [
-            sys.executable,
-            "-m",
-            "bridge.main",
-            "--host",
-            self.host,
-            "--port",
-            str(self.port),
-        ]
+        if getattr(sys, "frozen", False):
+            # PyInstaller exe는 -m 실행을 지원하지 않으므로 전용 모드로 재실행한다.
+            command = [
+                sys.executable,
+                "--bridge",
+                "--host",
+                self.host,
+                "--port",
+                str(self.port),
+            ]
+        else:
+            command = [
+                sys.executable,
+                "-m",
+                "bridge.main",
+                "--host",
+                self.host,
+                "--port",
+                str(self.port),
+            ]
         creation_flags = CREATE_NO_WINDOW | DETACHED_PROCESS if os.name == "nt" else 0
 
         logger.info("Uruchamiam Bridge: %s", " ".join(command))
@@ -2775,6 +2786,9 @@ def download_attachment(path: str, index: int, destination: str = "") -> str:
 def main() -> int:
     """MCP server entry point (stdio transport)."""
     argv = sys.argv[1:]
+    if argv and argv[0] == "--bridge":
+        from bridge.main import main as _bridge_main
+        return _bridge_main(argv[1:])
     if argv and argv[0] == "gen-env":
         cmd_gen_env(argv[1] if len(argv) > 1 else None)
         return 0
