@@ -297,8 +297,9 @@ export async function listRunningToolParts(olderThanMs: number, maxAgeMs = RUNNI
 
 /**
  * bash-watchdog용: running인 bash/shell/terminal part 상세 (timeout/start 포함).
- * reconcile sweep의 120s 하한과 무관하게 전수 조회하고, 호출자가
- * input.timeout(기본 120s, 상한 600s)+grace로 만료 판정한다.
+ * reconcile sweep의 120s 하한과 무관하게 전수 조회한다. 호출자는 stuck 판정에
+ * input.timeout(상한 600s)+grace를, part 기한 타이머에는 사용자가 지정한
+ * input.timeout 그대로를 쓴다.
  * opencode가 kill했는데 part를 running으로 남긴 고착이 대상이다.
  * 24h 초과 고대 잔재는 제외한다.
  */

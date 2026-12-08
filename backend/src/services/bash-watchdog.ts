@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite'
 import { listBusySessionStatus, markPartOrphan, markSessionStatusIdle } from '../db/session-status-queries'
-import { abortQueueInFlight } from './chat-queue'
+import { abortQueueInFlight, enqueueQueuedChat, flushQueueForSession } from './chat-queue'
 import { resolveLiveDirectory } from './command-runs'
 import { opencodeServerManager } from './opencode-single-server'
 import { ensureServerAuth } from './opencode-auth'
@@ -18,8 +18,11 @@ import { logger } from '../utils/logger'
  * - 후보 = 우리 DB busy 행 (우리만 대기 중인데 opencode는 끝난 경우).
  * - opencode busy 여부는 직접 fetch(/session/status?directory= + 전역)로
  *   판정한다. 폴러 스냅샷(turn-verdict) unknown 함정에 걸리지 않게 한다.
- * - opencode idle + bash part가 input.timeout(기본 120s, 상한 600s)+grace(30s)를
+ * - stuck 판정: opencode idle + bash part가 input.timeout(상한 600s)+grace(30s)를
  *   넘겨도 running이면 고착으로 보고: 우리 DB idle + orphan 표시 + in-flight abort.
+ * - part 기한 타이머: 사용자가 지정한 input.timeout을 그대로 존중한다 (30분 bash를
+ *   600s에 죽이지 않는다). 기한이 오면 턴을 abort하고, 같은 세션에 timeout을 한
+ *   단위 늘려 다시 하라는 영어 채팅을 넣는다 (LLM이 판단해 재시작).
  * - opencode 데이터는 읽기만 한다. opencode DB에는 쓰지 않는다(readonly open).
  * - 의존성 주입 구조 — vitest 단위 테스트용.
  */
@@ -27,6 +30,8 @@ import { logger } from '../utils/logger'
 export const BASH_DEFAULT_TIMEOUT_MS = 120_000
 export const BASH_MAX_TIMEOUT_MS = 600_000
 export const BASH_GRACE_MS = 30_000
+/** part running 기한은 24h 이상으로 잡지 않는다 (listRunningBashDetails 상한과 동일). */
+const BASH_DEADLINE_MAX_MS = 24 * 60 * 60_000
 const WATCHDOG_INTERVAL_MS = 10_000
 /** opencode fetch 실패 시 unknown으로 보고 손대지 않는다. */
 const FETCH_TIMEOUT_MS = 5_000
@@ -36,6 +41,22 @@ export interface BashWatchdogPart extends RunningBashDetail {}
 export function bashTimeoutMs(rawTimeout: number | null): number {
   const t = typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : BASH_DEFAULT_TIMEOUT_MS
   return Math.min(t, BASH_MAX_TIMEOUT_MS)
+}
+
+/** stuck 판정용 상한(600s)과 달리, part 기한은 사용자가 지정한 timeout을 존중한다. */
+export function bashDeadlineMs(rawTimeout: number | null): number {
+  const t = typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : BASH_DEFAULT_TIMEOUT_MS
+  return Math.min(t, BASH_DEADLINE_MAX_MS)
+}
+
+/** timeout abort 뒤 같은 세션에 보낼 영어 재시도 채팅 (시도마다 timeout 한 단위 증가). */
+export function bashRetryMessage(rawTimeout: number | null, attempt: number, command: string): string {
+  const current = bashDeadlineMs(rawTimeout)
+  const next = Math.min(current * (attempt + 2), BASH_DEADLINE_MAX_MS)
+  const short = (command || '').replace(/\s+/g, ' ').trim().slice(0, 200) || '(unknown)'
+  return `[WebUI bash timeout] The previous bash command was aborted because it exceeded its timeout (${current} ms). ` +
+    `Retry the same task with a longer timeout of at least ${next} ms (about ${Math.round(next / 60_000)} minutes), ` +
+    `or split the work into smaller steps. Do not repeat steps that already completed. Command: ${short}`
 }
 
 export function bashStartAt(p: RunningBashDetail): number {
@@ -62,6 +83,8 @@ export interface BashWatchdogDeps {
   abortInFlight(sessionId: string): void
   /** opencode 턴 자체를 abort — 안 그러면 서버가 busy로 남는다. */
   abortOpencodeSession?(sessionId: string): void | Promise<void>
+  /** abort 뒤 같은 세션에 재시도 채팅을 넣는다 (LLM이 timeout을 늘려 재실행). */
+  enqueueRetryChat?(sessionId: string, text: string, directory: string): void
   logInfo(message: string): void
   logWarn(message: string): void
   now(): number
@@ -151,6 +174,16 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
     timers.clear()
   }
 
+  function schedule(sessionId: string, partId: string, delayMs: number): void {
+    const key = `${sessionId}:${partId}`
+    if (timers.has(key)) return
+    const timer = setTimeout(() => void runDeadline(sessionId, partId), Math.max(0, delayMs))
+    if (typeof (timer as unknown as { unref?: () => void }).unref === 'function') {
+      ;(timer as unknown as { unref: () => void }).unref()
+    }
+    timers.set(key, timer)
+  }
+
   async function runDeadline(sessionId: string, partId: string): Promise<void> {
     timers.delete(`${sessionId}:${partId}`)
     let parts: BashWatchdogPart[] = []
@@ -161,12 +194,27 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
     }
     const part = parts.find((p) => p.sessionId === sessionId && p.partId === partId)
     if (!part) return
+    const retryKey = `${sessionId}:${partId}`
+    const attempt = bashRetryAttempts.get(retryKey) ?? 0
+    bashRetryAttempts.set(retryKey, attempt + 1)
+    // markIdle 전에 디렉터리를 읽는다 — busy 행이 지워지면 경로를 잃는다.
+    let directory = ''
+    try {
+      directory = deps.listBusySessions().find((r) => r.sessionId === sessionId)?.directory ?? ''
+    } catch {}
     try { deps.markIdle(sessionId) } catch {}
     try { deps.markOrphan(part) } catch {}
     try { deps.abortInFlight(sessionId) } catch {}
     try { await deps.abortOpencodeSession?.(sessionId) } catch {}
     emitWebuiEvent('session.turn-end', { sessionId, result: 'timeout' })
-    deps.logInfo(`[bash-watchdog] deadline session=${sessionId} part=${partId} tool=bash`)
+    if (deps.enqueueRetryChat) {
+      try {
+        deps.enqueueRetryChat(sessionId, bashRetryMessage(part.rawTimeout, attempt, part.command), directory)
+      } catch (error) {
+        deps.logInfo(`[bash-watchdog] retry chat enqueue failed for session=${sessionId}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    deps.logInfo(`[bash-watchdog] deadline session=${sessionId} part=${partId} tool=bash attempt=${attempt + 1}`)
   }
 
   function arm(part: BashWatchdogPart): void {
@@ -174,13 +222,8 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
     if (timers.has(key)) return
     const start = bashStartAt(part)
     if (!start) return
-    const due = start + bashTimeoutMs(part.rawTimeout) + 5_000
-    const delay = Math.max(0, due - deps.now())
-    const timer = setTimeout(() => void runDeadline(part.sessionId, part.partId), delay)
-    if (typeof (timer as unknown as { unref?: () => void }).unref === 'function') {
-      ;(timer as unknown as { unref: () => void }).unref()
-    }
-    timers.set(key, timer)
+    const due = start + bashDeadlineMs(part.rawTimeout) + 5_000
+    schedule(part.sessionId, part.partId, due - deps.now())
   }
 
   function clear(sessionId: string, partId?: string): void {
@@ -189,12 +232,14 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
       const timer = timers.get(key)
       if (timer) clearTimeout(timer)
       timers.delete(key)
+      bashRetryAttempts.delete(key)
       return
     }
     for (const [key, timer] of [...timers]) {
       if (key.startsWith(`${sessionId}:`)) {
         clearTimeout(timer)
         timers.delete(key)
+        bashRetryAttempts.delete(key)
       }
     }
   }
@@ -205,6 +250,8 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
 // ---- 실제 배선 ----
 
 let watchdog: ReturnType<typeof createBashWatchdog> | null = null
+/** partId별 timeout 횟수 — 재시도 채팅의 timeout 증가 폭을 정한다 (재시작 시 초기화). */
+const bashRetryAttempts = new Map<string, number>()
 
 export function armBashWatchdog(part: BashWatchdogPart): void {
   watchdog?.arm(part)
@@ -286,6 +333,11 @@ export function startBashWatchdog(db: Database): void {
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         })
       },
+      enqueueRetryChat: (sid, text, dir) => {
+        const directory = dir || undefined
+        enqueueQueuedChat(sid, text, directory, { toTop: true })
+        flushQueueForSession(sid, directory)
+      },
       logInfo: (msg) => logger.info(msg),
       logWarn: (msg) => logger.warn(msg),
       now: () => Date.now(),
@@ -298,8 +350,10 @@ export function startBashWatchdog(db: Database): void {
 export function stopBashWatchdog(): void {
   watchdog?.stop()
   watchdog = null
+  bashRetryAttempts.clear()
 }
 
 export function resetBashWatchdogForTest(): void {
   watchdog = null
+  bashRetryAttempts.clear()
 }
