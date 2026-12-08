@@ -850,17 +850,20 @@ export function DocumentPreview({ file, refreshKey = 0, onEditingChange, onDone,
     if (rawStatus === 'loading') return SPINNER
     if (rawStatus === 'ready' && raw) {
       const bkey = `${file.path}#${viewerRetry}#${fileReloadKey}`
+      // DOCX/XLSX는 fileReloadKey를 key에서 제외해 collab 연결을 유지한 채
+      // 새 data prop만 내려보낸다 (뷰어 내부가 리로드한다).
+      const liveKey = `${file.path}#${viewerRetry}`
       if (kind === 'pdf') return <PdfViewer data={raw} fileName={file.name} />
       if (kind === 'docx') {
         return (
-          <ViewerLoadBoundary key={bkey} onRetry={retryViewer}>
+          <ViewerLoadBoundary key={liveKey} onRetry={retryViewer}>
             <DocxViewer data={raw} fileName={file.name} editing={editing} path={file.path} etag={rawEtag} />
           </ViewerLoadBoundary>
         )
       }
       if (kind === 'xlsx') {
         return (
-          <ViewerLoadBoundary key={bkey} onRetry={retryViewer}>
+          <ViewerLoadBoundary key={liveKey} onRetry={retryViewer}>
             <XlsxViewer data={raw} fileName={file.name} editing={editing} path={file.path} etag={rawEtag} onRoomHasEditorsChange={setXlsxRoomHasEditors} onRequestReload={() => setFileReloadKey((k) => k + 1)} />
           </ViewerLoadBoundary>
         )
@@ -1226,6 +1229,7 @@ export function DocxViewer({ data, editing = false, path, fileName, standalone =
   const narrowViewport = useMobile()
   const baseContent = useMemo(() => new Uint8Array(data.slice(0)), [data])
   const [savedBytes, setSavedBytes] = useState<Uint8Array | null>(null)
+  const [dataVersion, setDataVersion] = useState(0)
   const content = savedBytes ?? baseContent
   const [handle, setHandle] = useState<{
     load: (b: Uint8Array) => Promise<void>
@@ -1736,6 +1740,7 @@ export function DocxViewer({ data, editing = false, path, fileName, standalone =
   const [deleteArm, setDeleteArm] = useState<string | null>(null)
   useEffect(() => {
     setSavedBytes(null)
+    setDataVersion((v) => v + 1)
   }, [data])
   // 파일 op 한 번: 편집 중이면 뷰어 모델을 먼저 파일에 굳히고(편집을 날리지 않기 위해),
   // op 적용 → 저장 → 패널 새로고침 순서로 처리한다 (뷰어는 content 변경으로 리로드).
@@ -2204,7 +2209,7 @@ export function DocxViewer({ data, editing = false, path, fileName, standalone =
         peerSelections={docxPeerSel}
       />
       <div className="flex h-full min-h-0">
-        <div ref={wrapRef} key={editing ? 'edit' : 'view'} className="flex-1 min-w-0 h-full">
+        <div ref={wrapRef} key={`${editing ? 'edit' : 'view'}#${dataVersion}`} className="flex-1 min-w-0 h-full">
           <Suspense fallback={SPINNER}>
               <WordEditor
                 ref={setHandle}
@@ -3160,6 +3165,7 @@ export function XlsxViewer({ data, fileName, editing = false, path, etag: etagPr
   const [deleteArm, setDeleteArm] = useState<string | null>(null)
   useEffect(() => {
     setSavedBytes(null)
+    setReloadKey((v) => v + 1)
   }, [data])
   // 파일 op 한 번: 편집 중이면 뷰어 모델을 먼저 파일에 굳히고(편집을 날리지 않기 위해),
   // op 적용 → 저장 → 패널 새로고침 → 뷰어 리마운트 순서로 처리한다.
