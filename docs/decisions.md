@@ -1423,3 +1423,11 @@
   표시하고 긴 원문은 `title` 툴팁으로 옮긴다. 오류 원문은 대부분 길어 화면을
   가리므로 짧은 라벨(연결 끊김/요청 제한/무료 한도 소진)로 분류한다.
 - 검증: 관련 테스트 19건 green, frontend tsc clean, 신규 eslint 0.
+
+## D103 API 문서 수정 기록 주석 (2026-12-09)
+- 결정: collab API로 문서를 수정하면 `AI #N: <도구> <요약>` 형식의 주석을 문서에 남긴다.
+  N은 문서 안 기존 `AI #N` 주석의 최댓값+1이라 순서가 유지된다.
+- DOCX는 `python-docx` comments, XLSX는 셀 코멘트(openpyxl)로 기록하고 저장은
+  기존 collab save 경로를 그대로 탄다 (외부 변경 배너 없음).
+- PPTX는 `python-pptx`가 코멘트를 지원하지 않아 별도 텍스트 주석/COM 경로가 필요하다.
+- 검증: office-mcp pytest 395건 green.
