@@ -170,14 +170,15 @@ export function handleSessionEvent(
       emitWebuiEvent('session.retry', v2Retry)
       return
     }
-    if (partId && messageId && part?.tool === 'bash' && part.type === 'tool') {
+    const isWatchableTool = typeof part?.tool === 'string' && (part.tool === 'bash' || part.tool.startsWith('doc-reader_'))
+    if (partId && messageId && isWatchableTool && part.type === 'tool') {
       const status = part.state?.status
       if (status === 'running') {
         armBashWatchdog({
           sessionId,
           messageId,
           partId,
-          tool: 'bash',
+          tool: String(part.tool),
           command: typeof part.state?.input?.command === 'string' ? part.state.input.command : '',
           rawTimeout: typeof part.state?.input?.timeout === 'number' ? part.state.input.timeout : null,
           rawStart: typeof part.state?.time?.start === 'number' ? part.state.time.start : null,
@@ -186,7 +187,7 @@ export function handleSessionEvent(
         })
       } else if (status === 'completed' || status === 'error') {
         clearBashWatchdog(sessionId, partId)
-        emitWebuiEvent('tool.ended', { sessionId, partId, tool: 'bash', status })
+        emitWebuiEvent('tool.ended', { sessionId, partId, tool: String(part.tool), status })
       }
     }
     return

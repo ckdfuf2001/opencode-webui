@@ -425,11 +425,9 @@ def _track_open(app: str, path: str, result: dict[str, Any]) -> dict[str, Any]:
 
 @server.tool()
 def office_status() -> dict[str, Any]:
-    """COM bridge state: whether the Bridge runs and which Office apps are connected."""
-    apps = {}
-    for app in ("powerpoint", "excel", "word"):
-        apps[app] = call_bridge(app, "status")
-    return {"ok": True, "result": {"bridge": client.status(), "apps": apps}}
+    """COM bridge state without starting it: never blocks on autostart."""
+    info = client.status()
+    return {"ok": True, "result": {"bridge": info, "apps": {}}}
 
 
 @server.tool()

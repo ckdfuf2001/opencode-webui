@@ -126,6 +126,17 @@ describe('session-events 핸들러', () => {
     expect(mocks.emit).toHaveBeenCalledWith('question.asked', { sessionId: 's1' })
   })
 
+  it('doc-reader 툴 running도 워치독에 무장한다', () => {
+    handleSessionEvent(db, 'message.part.updated', payload('message.part.updated', {
+      sessionID: 's1',
+      part: {
+        id: 'p9', messageID: 'm9', type: 'tool', tool: 'doc-reader_office_status',
+        state: { status: 'running', input: {}, time: { start: 100 } },
+      },
+    }), '/repo', deps)
+    expect(mocks.arm).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', partId: 'p9', tool: 'doc-reader_office_status' }))
+  })
+
   it('message.updated assistant 완료는 messages.changed를 발행한다', async () => {
     handleSessionEvent(db, 'message.updated', payload('message.updated', { sessionID: 's1', info: { role: 'assistant', time: { completed: 999 } } }), '/repo', deps)
     await Promise.resolve()

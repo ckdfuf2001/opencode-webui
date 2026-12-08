@@ -334,7 +334,8 @@ export async function listRunningBashDetails(maxAgeMs = RUNNING_PART_MAX_AGE_MS)
          FROM part p LEFT JOIN message m ON m.id = p.message_id
          WHERE json_extract(p.data,'$.type') = 'tool'
            AND json_extract(p.data,'$.state.status') = 'running'
-           AND json_extract(p.data,'$.tool') IN ('bash','shell','terminal')
+           AND (json_extract(p.data,'$.tool') IN ('bash','shell','terminal')
+             OR json_extract(p.data,'$.tool') LIKE 'doc-reader_%')
            AND p.time_updated > ?
          ORDER BY p.time_updated ASC
          LIMIT 200`,

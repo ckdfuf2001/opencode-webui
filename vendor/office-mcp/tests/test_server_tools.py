@@ -135,13 +135,14 @@ class TestTools:
             {"sheet": "Budzet", "cell_ref": "B2", "value": 1500},
         )
 
-    def test_office_status_queries_every_app(self, fake_client):
+    def test_office_status_does_not_block_on_bridge(self, fake_client):
         client = fake_client(response=Response.success("1", {"connected": True}))
 
         result = server.office_status()
 
-        assert set(result["result"]["apps"]) == {"powerpoint", "excel", "word"}
-        assert [call[1] for call in client.calls] == ["status", "status", "status"]
+        # autostart를 깨우지 않는다: 앱별 status 호출 없이 브리지 상태만 돌려준다.
+        assert result["result"]["apps"] == {}
+        assert client.calls == []
 
 
 class _FakeHttpResponse:
