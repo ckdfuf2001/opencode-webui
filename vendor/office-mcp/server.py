@@ -314,7 +314,7 @@ server = _McpServer(
         # OPENCODE-FORK: our-only file-based tools (no Office needed).
         "msg_* tools read Outlook .msg files and save attachments. "
         "image_read runs OCR on png/jpg/etc with word boxes (bundled Tesseract first). "
-        "embedded_* tools list/extract OLE package objects embedded in "
+        "embedded_* tools list/extract/replace OLE package objects embedded in "
         "xlsx/xls/pptx/ppt/docx/doc. read_document/edit_document/"
         "download_attachment are drop-in compat for the old doc-reader."
     ),
@@ -2586,6 +2586,152 @@ def embedded_extract(path: str, index: int, destination: str = "") -> dict[str, 
         dest = _resolve(destination) if destination else _emb.default_embedded_dir(target)
         saved = _emb.extract_embedded(target, int(index), dest)
         return {"ok": True, "result": {"path": saved}}
+    except Exception as exc:
+        return {"ok": False, "error": {"type": type(exc).__name__, "message": str(exc)}}
+
+
+def _webui_bases() -> list[str]:
+    bases: list[str] = []
+    env = (os.environ.get("OPCODE_WEBUI_BACKEND") or "").strip().rstrip("/")
+    if env:
+        bases.append(env)
+    for port in (5001, 5002):
+        base = f"http://127.0.0.1:{port}"
+        if base not in bases:
+            bases.append(base)
+    return bases
+
+
+def _http_json(method: str, url: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"} if payload is not None else {}
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as res:
+            return json.loads(res.read().decode("utf-8", "replace") or "{}")
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace") if exc.fp else ""
+        raise RuntimeError(f"HTTP {exc.code}: {body[:300]}") from exc
+
+
+def _put_multipart(url: str, fields: dict[str, str], filename: str, payload: bytes) -> dict[str, Any]:
+    boundary = "----office." + os.urandom(8).hex()
+    chunks: list[bytes] = []
+    for key, value in fields.items():
+        chunks.append(
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n".encode("utf-8")
+        )
+    safe_name = filename.replace('"', "")
+    chunks.append(
+        (
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="file"; filename="{safe_name}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode("utf-8")
+        + payload
+        + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    )
+    req = urllib.request.Request(
+        url,
+        data=b"".join(chunks),
+        method="PUT",
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as res:
+            return json.loads(res.read().decode("utf-8", "replace") or "{}")
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace") if exc.fp else ""
+        raise RuntimeError(f"HTTP {exc.code}: {body[:300]}") from exc
+
+
+def _ws_rel(target: str) -> str:
+    for key in ("OPCODE_WEBUI_REPOS", "OPCODE_WEBUI_WORKSPACE"):
+        root = (os.environ.get(key) or "").strip()
+        if not root:
+            continue
+        try:
+            rel = os.path.relpath(target, root)
+        except Exception:
+            continue
+        if not rel.startswith(".."):
+            return rel.replace("\\", "/")
+    return target
+
+
+@server.tool()
+def embedded_replace(path: str, replacement: str, index: int = -1, part: str = "") -> dict[str, Any]:
+    """Replace one embedded OLE object via the webui part-save API (lock + PUT)."""
+    if _embedded is None:
+        return _fork_unavailable()
+    try:
+        from opencode_ext.msg import resolve_path as _resolve
+
+        target = _resolve(path)
+        repl = _resolve(replacement)
+        entries = _embedded.list_embedded(target)
+        entry = next(
+            (e for e in entries if part and (e.get("zip_path") == part or e.get("name") == part)),
+            None,
+        )
+        if entry is None:
+            if not (0 <= int(index) < len(entries)):
+                return {
+                    "ok": False,
+                    "error": {
+                        "type": "IndexError",
+                        "message": f"Embedded object #{index} not found (found {len(entries)})",
+                    },
+                }
+            entry = entries[int(index)]
+        part_name = str(entry.get("zip_path") or entry.get("name") or "")
+        with open(repl, "rb") as fh:
+            payload = fh.read()
+        ws_path = _ws_rel(target)
+        token = os.urandom(16).hex()
+        last_err: Exception | None = None
+        for base in _webui_bases():
+            lock_id = ""
+            try:
+                q = urllib.parse.urlencode({"path": ws_path, "part": part_name})
+                cur = _http_json("GET", f"{base}/api/collab/embed?{q}")
+                lock = _http_json(
+                    "POST",
+                    f"{base}/api/collab/embed/lock",
+                    {"path": ws_path, "part": part_name, "name": "mcp", "token": token},
+                )
+                lock_id = str(lock.get("lockId") or "")
+                fields = {"lockId": lock_id}
+                if cur.get("hash"):
+                    fields["baseHash"] = str(cur["hash"])
+                if cur.get("partHash"):
+                    fields["partHash"] = str(cur["partHash"])
+                res = _put_multipart(
+                    f"{base}/api/collab/embed?{q}",
+                    fields,
+                    str(entry.get("name") or "embedded"),
+                    payload,
+                )
+                return {"ok": True, "result": {"part": part_name, "newHash": res.get("newHash"), "path": ws_path}}
+            except Exception as exc:  # try next backend port
+                last_err = exc
+            finally:
+                if lock_id:
+                    try:
+                        _http_json(
+                            "DELETE",
+                            f"{base}/api/collab/embed/lock",
+                            {"path": ws_path, "part": part_name, "lockId": lock_id, "token": token},
+                        )
+                    except Exception:
+                        pass
+        return {
+            "ok": False,
+            "error": {
+                "type": type(last_err).__name__ if last_err else "Error",
+                "message": str(last_err),
+            },
+        }
     except Exception as exc:
         return {"ok": False, "error": {"type": type(exc).__name__, "message": str(exc)}}
 

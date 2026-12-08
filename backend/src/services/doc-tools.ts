@@ -20,7 +20,7 @@ function resolveDocTool(exeName: string, scriptName: string): DocToolCommand {
 }
 
 export function resolveDocReaderCommand(): DocToolCommand {
-  // office-mcp fork (vendor/office-mcp/server.py) — 129 live tools + msg/embedded + compat.
+  // office-mcp fork (vendor/office-mcp/server.py) — 130 live tools + msg/embedded + compat.
   // Bridge port 8766 (8765 is the legacy doc-converter). Packaged exe wins when present.
   const exeCandidates = [
     path.join(process.cwd(), 'scripts', 'office-mcp.exe'),

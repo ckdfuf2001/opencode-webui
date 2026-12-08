@@ -156,3 +156,41 @@ def test_repair_absolute_workspace_path_new_file(tmp_path, monkeypatch) -> None:
     assert not os.path.exists(broken)
     fixed = msgmod.repair_absolute_workspace_path(broken)
     assert fixed.replace("\\", "/").endswith("workspace/repos/aaa/new.pptx")
+
+
+def test_embedded_replace_uses_lock_and_put(tmp_path, monkeypatch) -> None:
+    import server as srv
+
+    xlsx = str(tmp_path / "outer.xlsx")
+    make_xlsx_with_embedding(xlsx, "inner.txt", b"old-bytes")
+    repl = tmp_path / "new_inner.txt"
+    repl.write_bytes(b"new-bytes")
+
+    calls: list[tuple[str, str]] = []
+
+    def fake_http_json(method, url, payload=None):
+        calls.append((method, url))
+        if method == "GET":
+            return {"hash": "H", "partHash": "P", "size": 1}
+        if method == "POST":
+            assert payload["part"] == "xl/embeddings/oleObject1.bin"
+            assert payload["token"]
+            return {"lockId": "L1", "expiresAt": 999, "renewed": False}
+        return {"ok": True}
+
+    def fake_put(url, fields, filename, payload):
+        calls.append(("PUT", url))
+        assert payload == b"new-bytes"
+        assert fields["lockId"] == "L1"
+        assert fields["baseHash"] == "H"
+        assert fields["partHash"] == "P"
+        return {"ok": True, "newHash": "NH"}
+
+    monkeypatch.setattr(srv, "_http_json", fake_http_json)
+    monkeypatch.setattr(srv, "_put_multipart", fake_put)
+    monkeypatch.setenv("OPCODE_WEBUI_BACKEND", "http://test-webui")
+
+    res = srv.embedded_replace(xlsx, str(repl), index=0)
+    assert res["ok"] is True
+    assert res["result"]["newHash"] == "NH"
+    assert [m for m, _ in calls] == ["GET", "POST", "PUT", "DELETE"]
