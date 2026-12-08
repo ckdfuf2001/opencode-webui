@@ -164,8 +164,13 @@ export function useServerEvents(): void {
         const data = payloadOf(e)
         applyServerEvent(queryClient, name, data)
         // 소리·OS 푸시는 탭 아이콘 색 전이(useFaviconStatus)가 담당한다.
-        if (name === 'permission.asked' || name === 'question.asked') {
+        // 카드 목록은 /permission 폴링이 채우므로, 이벤트가 오면 즉시 재조회하게 알린다.
+        if (name === 'permission.asked') {
           void queryClient.invalidateQueries({ queryKey: STATUS_KEY })
+          window.dispatchEvent(new CustomEvent('webui:permission-asked', { detail: data }))
+        } else if (name === 'question.asked') {
+          void queryClient.invalidateQueries({ queryKey: STATUS_KEY })
+          window.dispatchEvent(new CustomEvent('webui:question-asked', { detail: data }))
         }
       })
     }

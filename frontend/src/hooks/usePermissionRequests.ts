@@ -248,11 +248,15 @@ export function useLoadPendingPermissions(client: { listPermissions(): Promise<u
       }
     }
 
+    // SSE permission 이벤트가 오면 2초 폴링을 기다리지 않고 즉시 재조회한다.
+    const onAsked = () => { void load() }
+    if (typeof window !== 'undefined') window.addEventListener('webui:permission-asked', onAsked)
     load()
     const interval = setInterval(load, 2000)
     return () => {
       cancelled = true
       clearInterval(interval)
+      if (typeof window !== 'undefined') window.removeEventListener('webui:permission-asked', onAsked)
     }
   }, [client, sessionID, relatedSessionIDs])
 }

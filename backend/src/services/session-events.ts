@@ -133,7 +133,7 @@ export function handleSessionEvent(
     return
   }
 
-  if (type === 'permission.asked' || type === 'permission.v2.asked') {
+  if (type === 'permission.asked' || type === 'permission.v2.asked' || type === 'permission.updated' || type === 'permission.v2.updated') {
     const id = typeof props.id === 'string' ? props.id : typeof props.permissionID === 'string' ? props.permissionID : undefined
     emitWebuiEvent('permission.asked', id ? { sessionId, id } : { sessionId })
     return

@@ -119,10 +119,12 @@ describe('session-events 핸들러', () => {
     expect(listRetries()).toEqual([])
   })
 
-  it('permission/question 도착도 WebUI 이벤트로 발행한다', () => {
+  it('permission/question 도착도 WebUI 이벤트로 발행한다 (v1 permission.updated 포함)', () => {
     handleSessionEvent(db, 'permission.asked', payload('permission.asked', { sessionID: 's1', id: 'per_1' }), '/repo', deps)
+    handleSessionEvent(db, 'permission.updated', payload('permission.updated', { sessionID: 's1', id: 'per_2' }), '/repo', deps)
     handleSessionEvent(db, 'question.v2.asked', payload('question.v2.asked', { sessionID: 's1' }), '/repo', deps)
     expect(mocks.emit).toHaveBeenCalledWith('permission.asked', { sessionId: 's1', id: 'per_1' })
+    expect(mocks.emit).toHaveBeenCalledWith('permission.asked', { sessionId: 's1', id: 'per_2' })
     expect(mocks.emit).toHaveBeenCalledWith('question.asked', { sessionId: 's1' })
   })
 

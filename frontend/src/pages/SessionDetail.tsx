@@ -706,13 +706,15 @@ export function SessionDetail() {
   const descendantBusy = !!sessionId && dbStatuses?.some(
     (s) => s.status === "busy" && descendantIDs.includes(s.sessionId),
   ) === true;
-  // 세션 리스트의 방패 배지와 동일한 데이터: 이 세션(+하위)의 승인 대기 권한 합계.
+  // 헤더 배지·탭 아이콘: DB 폴러 값과 프론트 /permission 폴링 값을 함께 본다.
+  // 폴러가 없는 빌드에서도 권한 대기 표시가 즉시 뜨도록 큰 쪽을 쓴다.
   const headerPendingPermissions = useMemo(() => {
     if (!sessionId) return 0;
-    return (dbStatuses ?? [])
+    const fromDb = (dbStatuses ?? [])
       .filter((s) => s.sessionId === sessionId || descendantIDs.includes(s.sessionId))
       .reduce((sum, s) => sum + (s.pendingPermissions ?? 0), 0);
-  }, [dbStatuses, sessionId, descendantIDs]);
+    return Math.max(fromDb, pendingCount);
+  }, [dbStatuses, sessionId, descendantIDs, pendingCount]);
   const lastMessage = messages?.[messages.length - 1];
   const recentlyAborted = sessionId ? isRecentlyAborted(sessionId) : false;
   const isStreaming = isConnected && !recentlyAborted && ((!!lastMessage && isMessageStreaming(lastMessage)) || dbBusy || descendantBusy || (sessionId ? hasActiveSend(sessionId) : false));
