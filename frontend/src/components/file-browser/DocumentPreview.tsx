@@ -796,6 +796,26 @@ export function DocumentPreview({ file, refreshKey = 0, onEditingChange, onDone,
       window.removeEventListener(OFFICE_RESET_RELOAD, onResetReload as EventListener)
     }
   }, [file.path])
+  // MCP 등 외부 편집이 감지되면 표시 전용 미리보기는 자동 새로고침한다.
+  // (PPTX는 PptxViewer가 자체 자동 리로드, 편집 중에는 충돌 배너 유지)
+  useEffect(() => {
+    const onFileChanged = (e: Event) => {
+      if (editing || kind === 'pptx') return
+      const d = (e as CustomEvent<{ path?: string }>).detail
+      if (!d?.path) return
+      const norm = (v: string): string => {
+        try { v = decodeURIComponent(v) } catch { /* 그대로 */ }
+        return v.replace(/\\/g, '/').replace(/^\/+/, '').replace(/^repos\//, '')
+      }
+      const a = norm(d.path)
+      const b = norm(file.path)
+      if (a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`)) {
+        setFileReloadKey((k) => k + 1)
+      }
+    }
+    window.addEventListener('webui:file-changed', onFileChanged as EventListener)
+    return () => window.removeEventListener('webui:file-changed', onFileChanged as EventListener)
+  }, [file.path, editing, kind])
   // C5-2 add-in 탭: 리본 "첨부" 탭의 run이 파일 선택을 요청하면 숨은 input을 클릭한다.
   // input은 상시 마운트라 pptx 편집 모드(헤더 없음)에서도 받는다.
   useEffect(() => {
@@ -829,7 +849,7 @@ export function DocumentPreview({ file, refreshKey = 0, onEditingChange, onDone,
   const renderRawBody = (): ReactNode => {
     if (rawStatus === 'loading') return SPINNER
     if (rawStatus === 'ready' && raw) {
-      const bkey = `${file.path}#${viewerRetry}`
+      const bkey = `${file.path}#${viewerRetry}#${fileReloadKey}`
       if (kind === 'pdf') return <PdfViewer data={raw} fileName={file.name} />
       if (kind === 'docx') {
         return (

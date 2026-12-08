@@ -161,6 +161,14 @@ export function applyServerEvent(queryClient: QueryClient, name: ServerEventName
     queryClient.invalidateQueries({
       predicate: (q) => q.queryKey[0] === 'file' || q.queryKey[0] === 'files',
     })
+    // 열린 미리보기(DOCX/XLSX 등)도 같은 파일이면 다시 불러온다. 편집 중이면 뷰어가 배너로 처리한다.
+    try {
+      window.dispatchEvent(
+        new CustomEvent('webui:file-changed', { detail: { path: payload.path } }),
+      )
+    } catch {
+      /* 무시 */
+    }
     return
   }
   const sessionId = payload.sessionId
