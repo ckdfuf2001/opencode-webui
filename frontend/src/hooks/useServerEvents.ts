@@ -1,10 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { API_BASE_URL } from '@/config'
 import type { SessionStatusEntry } from '@/api/session-status'
-import { useSettings } from './useSettings'
-import { sendPushNotification, shouldPush } from '@/lib/notifications'
-import { ACTIVE_TAB_KEY, claimOnce, sessionIdFromPath, shouldHandleNotification } from '@/lib/notifyDedupe'
+
 
 export type ServerEventName =
   | 'snapshot'
@@ -50,47 +48,6 @@ function payloadOf(e: Event): Payload {
   } catch {
     return {}
   }
-}
-
-/** 전역 이벤트로 오는 턴 종료에 소리/푸시를 붙인다 (활성 창 여부와 무관). */
-type NotifyPrefs = {
-  completionSoundEnabled?: boolean
-  completionSoundOnCancel?: boolean
-  pushNotificationEnabled?: boolean
-  pushNotificationDuration?: number
-}
-
-async function notifyCompletion(
-  queryClient: QueryClient,
-  prefs: NotifyPrefs,
-  sessionId: string,
-  result: string,
-): Promise<void> {
-  const statuses = queryClient.getQueryData<SessionStatusEntry[]>(STATUS_KEY)
-  const repoId = statuses?.find((s) => s.sessionId === sessionId)?.repoId ?? undefined
-  const isCancel = result === 'aborted' || result === 'error'
-  // 소리는 탭 아이콘 색 전이(useFaviconStatus)가 담당한다. 여기는 OS 푸시만.
-  if (!shouldPush(sessionId, prefs, repoId)) return
-  const title = isCancel ? '응답이 취소되었습니다' : '응답이 완료되었습니다'
-  const body = `세션 ${sessionId.slice(0, 8)}`
-  const path = repoId != null ? `/repos/${repoId}/sessions/${sessionId}` : `/session/${sessionId}`
-  await sendPushNotification(title, { body, tag: sessionId }, path, prefs.pushNotificationDuration ?? 0)
-}
-
-/** 승인/질문 도착: 화면이 비활성이어도 소리·OS 알림을 울린다. */
-async function notifyInputNeeded(
-  queryClient: QueryClient,
-  prefs: NotifyPrefs,
-  sessionId: string,
-  kind: 'permission' | 'question',
-): Promise<void> {
-  const statuses = queryClient.getQueryData<SessionStatusEntry[]>(STATUS_KEY)
-  const repoId = statuses?.find((s) => s.sessionId === sessionId)?.repoId ?? undefined
-  if (!shouldPush(sessionId, prefs, repoId)) return
-  const title = kind === 'permission' ? '승인이 필요합니다' : '질문이 도착했습니다'
-  const tag = kind === 'permission' ? `perm-${sessionId}` : `q-${sessionId}`
-  const path = repoId != null ? `/repos/${repoId}/sessions/${sessionId}` : `/session/${sessionId}`
-  await sendPushNotification(title, { body: `세션 ${sessionId.slice(0, 8)}`, tag }, path, prefs.pushNotificationDuration ?? 0)
 }
 
 function applyStatus(queryClient: QueryClient, payload: Payload): void {
@@ -184,32 +141,6 @@ export function applyServerEvent(queryClient: QueryClient, name: ServerEventName
 /** /api/events 단일 구독. 기존 상태/헬스 폴러는 그대로 두고 이벤트로 즉시 갱신만 한다. */
 export function useServerEvents(): void {
   const queryClient = useQueryClient()
-  const { preferences } = useSettings()
-  // 탭 식별자: 같은 탭은 새로고침해도 유지된다.
-  const tabIdRef = useRef('')
-  if (!tabIdRef.current) {
-    try {
-      tabIdRef.current = sessionStorage.getItem('webui-tab-id') || crypto.randomUUID()
-      sessionStorage.setItem('webui-tab-id', tabIdRef.current)
-    } catch {
-      tabIdRef.current = Math.random().toString(36).slice(2)
-    }
-  }
-
-  // 마지막으로 포커스된 탭만 소리/푸시를 낸다. 창이 비활성이어도 이 탭이 유지된다.
-  useEffect(() => {
-    const activate = () => {
-      try { localStorage.setItem(ACTIVE_TAB_KEY, tabIdRef.current) } catch {}
-    }
-    activate()
-    window.addEventListener('focus', activate)
-    const onVisible = () => { if (document.visibilityState === 'visible') activate() }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      window.removeEventListener('focus', activate)
-      document.removeEventListener('visibilitychange', onVisible)
-    }
-  }, [])
 
   useEffect(() => {
     let source: EventSource | null = null
@@ -232,30 +163,9 @@ export function useServerEvents(): void {
         arm()
         const data = payloadOf(e)
         applyServerEvent(queryClient, name, data)
-        const isNotify = name === 'session.turn-end' || name === 'permission.asked' || name === 'question.asked'
-        // 지금 화면에 열린 세션의 알림만 울린다 (다른 세션 완료까지 소리내던 문제).
-        const current = typeof window !== 'undefined' ? sessionIdFromPath(window.location.pathname) : null
-        if (isNotify && current && typeof data.sessionId === 'string' && data.sessionId !== current) return
-        // 활성 탭이 아니면 다른 세션 탭에서 소리가 겹치지 않게 알림을 내지 않는다.
-        if (isNotify && typeof window !== 'undefined' && !shouldHandleNotification(window.localStorage, tabIdRef.current)) return
-        // 여러 탭이 열려 있어도 같은 이벤트는 한 탭만 소리/푸시를 낸다.
-        if (isNotify && typeof window !== 'undefined') {
-          // SSE id가 있으면 그걸로, 없으면 payload로 중복을 판정한다.
-          const eid = (e as MessageEvent).lastEventId
-          const key = `webui-notify:${name}:${eid || JSON.stringify(data)}`
-          if (!claimOnce(window.localStorage, key)) return
-        }
-        if (name === 'session.turn-end' && typeof data.sessionId === 'string') {
-          void notifyCompletion(queryClient, preferences ?? {}, data.sessionId, String(data.result ?? 'completed'))
-        }
-        if ((name === 'permission.asked' || name === 'question.asked') && typeof data.sessionId === 'string') {
+        // 소리·OS 푸시는 탭 아이콘 색 전이(useFaviconStatus)가 담당한다.
+        if (name === 'permission.asked' || name === 'question.asked') {
           void queryClient.invalidateQueries({ queryKey: STATUS_KEY })
-          void notifyInputNeeded(
-            queryClient,
-            preferences ?? {},
-            data.sessionId,
-            name === 'permission.asked' ? 'permission' : 'question',
-          )
         }
       })
     }
@@ -287,5 +197,5 @@ export function useServerEvents(): void {
       window.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', onOnline)
     }
-  }, [queryClient, preferences])
+  }, [queryClient])
 }

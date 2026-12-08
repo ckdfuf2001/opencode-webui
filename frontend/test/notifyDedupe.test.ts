@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claimOnce, sessionIdFromPath, shouldHandleNotification, shouldRingForFaviconChange, shouldRingForTurnEnd } from '../src/lib/notifyDedupe'
+import { claimOnce, faviconNotice, sessionIdFromPath, shouldHandleNotification, shouldRingForFaviconChange, shouldRingForTurnEnd } from '../src/lib/notifyDedupe'
 
 function fakeStorage() {
   const map = new Map<string, string>()
@@ -25,6 +25,14 @@ describe('알림 중복·조건', () => {
     expect(sessionIdFromPath('/repos/8/sessions/ses_abc')).toBe('ses_abc')
     expect(sessionIdFromPath('/session/ses_xyz')).toBe('ses_xyz')
     expect(sessionIdFromPath('/repos/8')).toBeNull()
+  })
+
+  it('탭 색 전이에서 알림 종류를 정한다 (소리·푸시 공용)', () => {
+    expect(faviconNotice('pending', 'working', {})).toBe('permission')
+    expect(faviconNotice('idle', 'working', {})).toBe('completed')
+    expect(faviconNotice('idle', 'cancelled', {})).toBe('cancelled')
+    expect(faviconNotice('idle', 'cancelled', { completionSoundOnCancel: false })).toBeNull()
+    expect(faviconNotice('working', 'idle', {})).toBeNull()
   })
 
   it('탭 색 변화에 맞춰 승인 대기와 완료만 소리를 낸다', () => {

@@ -16,16 +16,29 @@ export function sessionIdFromPath(pathname: string): string | null {
 
 type FaviconStateLike = 'working' | 'pending' | 'cancelled' | 'idle'
 
+export type FaviconNotice = 'permission' | 'completed' | 'cancelled' | null
+
+/** 탭 아이콘 색 전이에서 알림 종류를 정한다 (소리·OS 푸시 공용). */
+export function faviconNotice(
+  next: FaviconStateLike,
+  prev: FaviconStateLike,
+  prefs: { completionSoundOnCancel?: boolean },
+): FaviconNotice {
+  if (next === 'pending' && prev !== 'pending') return 'permission'
+  if (next === 'idle' && prev === 'working') return 'completed'
+  if (next === 'idle' && prev === 'cancelled') {
+    return prefs.completionSoundOnCancel !== false ? 'cancelled' : null
+  }
+  return null
+}
+
 /** 탭 아이콘 색 전이에 맞춰 소리를 낼지: 승인 대기와 완료(취소 포함 설정)만. */
 export function shouldRingForFaviconChange(
   next: FaviconStateLike,
   prev: FaviconStateLike,
   prefs: { completionSoundOnCancel?: boolean },
 ): boolean {
-  if (next === 'pending' && prev !== 'pending') return true
-  if (next === 'idle' && prev === 'working') return true
-  if (next === 'idle' && prev === 'cancelled') return prefs.completionSoundOnCancel !== false
-  return false
+  return faviconNotice(next, prev, prefs) !== null
 }
 
 type StorageLike = {

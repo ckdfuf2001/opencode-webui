@@ -32,8 +32,8 @@ import { OPENCODE_API_ENDPOINT, API_BASE_URL } from "@/config";
 import { useSettings } from "@/hooks/useSettings";
 import { useOverrideSource } from "@/hooks/useNotifyOverrides";
 import { playCompletionTick } from "@/lib/sounds";
-import { shouldPlaySound } from "@/lib/notifications";
-import { shouldRingForFaviconChange } from "@/lib/notifyDedupe";
+import { sendPushNotification, shouldPlaySound, shouldPush } from "@/lib/notifications";
+import { faviconNotice } from "@/lib/notifyDedupe";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useSettingsDialog } from "@/hooks/useSettingsDialog";
 import { useQuestionRequests, useLoadPendingQuestions } from "@/hooks/useQuestionRequests";
@@ -1714,10 +1714,20 @@ if (results.length > 0) {
         onNavOpen={() => setNavOpen(true)}
         onFaviconStateChange={(next, prev) => {
           if (!sessionId) return
-          if (!shouldRingForFaviconChange(next, prev, preferences ?? {})) return
-          const isCancel = next === 'idle' && (prev === 'cancelled' || isRecentlyAborted(sessionId))
+          const notice = faviconNotice(next, prev, preferences ?? {})
+          if (!notice) return
+          const isCancel = notice === 'cancelled' || (notice === 'completed' && isRecentlyAborted(sessionId))
           if (shouldPlaySound(sessionId, isCancel, preferences ?? {}, repoId, overrideSource)) {
             void playCompletionTick()
+          }
+          if (shouldPush(sessionId, preferences ?? {}, repoId, overrideSource)) {
+            const title = notice === 'permission'
+              ? '승인이 필요합니다'
+              : isCancel ? '응답이 취소되었습니다' : '응답이 완료되었습니다'
+            const repoLabel = repo?.repoUrl?.split('/').pop()?.replace('.git', '') || repo?.workspaceRel || `repo ${repoId}`
+            const body = `${repoLabel} · ${session?.title || sessionId.slice(0, 8)}`
+            const tag = notice === 'permission' ? `perm-${sessionId}` : sessionId
+            void sendPushNotification(title, { body, tag }, `/repos/${repoId}/sessions/${sessionId}`, preferences?.pushNotificationDuration ?? 0)
           }
         }}
       />
