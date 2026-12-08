@@ -2320,6 +2320,12 @@ export async function applySave(
     const imageSubject2 = room.part ? room.part.part.split('/').pop() ?? '' : room.path
     if (/\.pptx$/i.test(imageSubject2)) room.lastImageCounts = countPptxImages(finalBytes)
     broadcastMeta(room)
+    // MCP/API로 collab 저장이 끝나면 열린 미리보기도 새 바이트를 다시 읽게 한다.
+    // 자기 저장은 워처가 pendingHashes로 무시하므로 이 이벤트가 유일한 갱신 통로다.
+    emitWebuiEvent('file.changed', {
+      path: room.part ? room.part.parentAbs : room.path,
+      hash: newHash,
+    })
     const r: { newHash: string } = { newHash: newHash }
     return r
   })
