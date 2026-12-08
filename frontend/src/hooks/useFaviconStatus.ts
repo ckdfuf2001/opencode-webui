@@ -71,12 +71,20 @@ export function useFaviconStatus(args: {
   isStreaming?: boolean
   isCancelled?: boolean
   pendingPermissions?: number
+  /** 상태(색상)가 바뀔 때만 호출된다. 알림을 색상 변화에 묶는 통로. */
+  onStateChange?: (next: FaviconState, prev: FaviconState) => void
 }): void {
   const state = resolveFaviconState(args)
   const origRef = useRef<string | null>(null)
+  const prevStateRef = useRef<FaviconState | null>(null)
+  const onChangeRef = useRef(args.onStateChange)
+  onChangeRef.current = args.onStateChange
   useEffect(() => {
     if (origRef.current == null) origRef.current = currentIconHref() ?? DEFAULT_FAVICON_HREF
     setIconHref(faviconHref(state))
+    const prev = prevStateRef.current
+    prevStateRef.current = state
+    if (prev != null && prev !== state) onChangeRef.current?.(state, prev)
     return () => {
       if (origRef.current != null) setIconHref(origRef.current)
     }

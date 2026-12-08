@@ -30,6 +30,10 @@ import { AddRepoDialog } from "@/components/repo/AddRepoDialog";
 import { useBackendConnection } from "@/hooks/useOpencodeHealth";
 import { OPENCODE_API_ENDPOINT, API_BASE_URL } from "@/config";
 import { useSettings } from "@/hooks/useSettings";
+import { useOverrideSource } from "@/hooks/useNotifyOverrides";
+import { playCompletionTick } from "@/lib/sounds";
+import { shouldPlaySound } from "@/lib/notifications";
+import { shouldRingForFaviconChange } from "@/lib/notifyDedupe";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useSettingsDialog } from "@/hooks/useSettingsDialog";
 import { useQuestionRequests, useLoadPendingQuestions } from "@/hooks/useQuestionRequests";
@@ -55,6 +59,7 @@ export function SessionDetail() {
   const navigate = useNavigate();
   const repoId = parseInt(id || "0");
   const { preferences } = useSettings();
+  const overrideSource = useOverrideSource();
   const messageContainerRef = useRef<HTMLDivElement>(null);
   // 로딩 스피너 조기 리턴 때문에 effect 시점에 컨테이너가 없을 수 있어서
   // 콜백 ref로 실제 노드를 추적하고 리스너 effect 의존성에 넣는다
@@ -1707,6 +1712,14 @@ if (results.length > 0) {
         onPermissionRulesOpen={() => setPermissionRulesOpen(true)}
         onSessionTitleUpdate={handleSessionTitleUpdate}
         onNavOpen={() => setNavOpen(true)}
+        onFaviconStateChange={(next, prev) => {
+          if (!sessionId) return
+          if (!shouldRingForFaviconChange(next, prev, preferences ?? {})) return
+          const isCancel = next === 'idle' && (prev === 'cancelled' || isRecentlyAborted(sessionId))
+          if (shouldPlaySound(sessionId, isCancel, preferences ?? {}, repoId, overrideSource)) {
+            void playCompletionTick()
+          }
+        }}
       />
       <div className="flex min-h-0 flex-1">
       {navOpen && (

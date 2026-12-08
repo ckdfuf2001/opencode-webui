@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claimOnce, sessionIdFromPath, shouldHandleNotification, shouldRingForTurnEnd } from '../src/lib/notifyDedupe'
+import { claimOnce, sessionIdFromPath, shouldHandleNotification, shouldRingForFaviconChange, shouldRingForTurnEnd } from '../src/lib/notifyDedupe'
 
 function fakeStorage() {
   const map = new Map<string, string>()
@@ -25,6 +25,14 @@ describe('알림 중복·조건', () => {
     expect(sessionIdFromPath('/repos/8/sessions/ses_abc')).toBe('ses_abc')
     expect(sessionIdFromPath('/session/ses_xyz')).toBe('ses_xyz')
     expect(sessionIdFromPath('/repos/8')).toBeNull()
+  })
+
+  it('탭 색 변화에 맞춰 승인 대기와 완료만 소리를 낸다', () => {
+    expect(shouldRingForFaviconChange('pending', 'working', {})).toBe(true)
+    expect(shouldRingForFaviconChange('idle', 'working', {})).toBe(true)
+    expect(shouldRingForFaviconChange('idle', 'pending', {})).toBe(false)
+    expect(shouldRingForFaviconChange('idle', 'cancelled', { completionSoundOnCancel: false })).toBe(false)
+    expect(shouldRingForFaviconChange('working', 'idle', {})).toBe(false)
   })
 
   it('마지막으로 활성화된 탭만 알림을 처리한다', () => {
