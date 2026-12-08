@@ -198,15 +198,11 @@ export function ChatQueueStrip({ sessionID, activityLabel }: ChatQueueStripProps
   }
 
   if (minimized) {
-    const miniItem = sendingItem ?? failedItem ?? restItems[0] ?? null
     return (
       <div className="w-full max-w-4xl px-4 pb-1">
-        {previewItem && renderPreview(previewItem)}
         <button
           type="button"
           onClick={() => setMinimized(false)}
-          onMouseEnter={() => { if (miniItem) setHoverId(miniItem.id) }}
-          onMouseLeave={() => setHoverId(null)}
           className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${paused ? 'bg-zinc-500/10 border-zinc-500/30 text-zinc-400 hover:bg-zinc-500/15' : allowInterrupt ? 'bg-yellow-500/8 border-yellow-500/20 text-yellow-700 dark:text-yellow-400 hover:bg-yellow-500/15' : 'bg-muted/40 text-muted-foreground hover:bg-muted'}`}
           title="Expand queue"
         >
