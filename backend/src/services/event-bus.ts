@@ -8,6 +8,8 @@ export type WebuiEventName =
   | 'tool.ended'
   | 'permission.asked'
   | 'permission.resolved'
+  | 'question.asked'
+  | 'question.resolved'
   | 'queue.changed'
   | 'messages.changed'
   | 'opencode.health'

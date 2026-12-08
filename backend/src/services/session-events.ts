@@ -133,6 +133,23 @@ export function handleSessionEvent(
     return
   }
 
+  if (type === 'permission.asked' || type === 'permission.v2.asked') {
+    emitWebuiEvent('permission.asked', { sessionId })
+    return
+  }
+  if (type === 'permission.replied' || type === 'permission.v2.replied') {
+    emitWebuiEvent('permission.resolved', { sessionId })
+    return
+  }
+  if (type === 'question.asked' || type === 'question.v2.asked') {
+    emitWebuiEvent('question.asked', { sessionId })
+    return
+  }
+  if (type === 'question.replied' || type === 'question.v2.replied') {
+    emitWebuiEvent('question.resolved', { sessionId })
+    return
+  }
+
   if (type === 'session.error') {
     clearRetry(sessionId)
     const error = props.error as { name?: unknown } | undefined

@@ -119,6 +119,13 @@ describe('session-events 핸들러', () => {
     expect(listRetries()).toEqual([])
   })
 
+  it('permission/question 도착도 WebUI 이벤트로 발행한다', () => {
+    handleSessionEvent(db, 'permission.asked', payload('permission.asked', { sessionID: 's1' }), '/repo', deps)
+    handleSessionEvent(db, 'question.v2.asked', payload('question.v2.asked', { sessionID: 's1' }), '/repo', deps)
+    expect(mocks.emit).toHaveBeenCalledWith('permission.asked', { sessionId: 's1' })
+    expect(mocks.emit).toHaveBeenCalledWith('question.asked', { sessionId: 's1' })
+  })
+
   it('message.updated assistant 완료는 messages.changed를 발행한다', async () => {
     handleSessionEvent(db, 'message.updated', payload('message.updated', { sessionID: 's1', info: { role: 'assistant', time: { completed: 999 } } }), '/repo', deps)
     await Promise.resolve()

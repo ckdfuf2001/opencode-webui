@@ -29,9 +29,6 @@ import { ErrorBoundary } from "@/components/ui/error-boundary";
 import { AddRepoDialog } from "@/components/repo/AddRepoDialog";
 import { useBackendConnection } from "@/hooks/useOpencodeHealth";
 import { OPENCODE_API_ENDPOINT, API_BASE_URL } from "@/config";
-import { playCompletionTick } from "@/lib/sounds";
-import { shouldPlaySound, shouldPush, sendPushNotification } from "@/lib/notifications";
-import { useOverrideSource } from "@/hooks/useNotifyOverrides";
 import { useSettings } from "@/hooks/useSettings";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { useSettingsDialog } from "@/hooks/useSettingsDialog";
@@ -58,8 +55,6 @@ export function SessionDetail() {
   const navigate = useNavigate();
   const repoId = parseInt(id || "0");
   const { preferences } = useSettings();
-  // 알림 설정 소스 (백단 API 캐시 + 레거시 폴백). OS 토스트는 백단이 발송, 여기는 틱 소리만.
-  const overrideSource = useOverrideSource();
   const messageContainerRef = useRef<HTMLDivElement>(null);
   // 로딩 스피너 조기 리턴 때문에 effect 시점에 컨테이너가 없을 수 있어서
   // 콜백 ref로 실제 노드를 추적하고 리스너 effect 의존성에 넣는다
@@ -886,48 +881,8 @@ export function SessionDetail() {
     }
   }, [isStreaming, sessionId, opcodeUrl, repoDirectory, queryClient]);
 
-  // 권한 요청 도착 시 소리/푸시 (자동승인분도 도착 틱은 울린다 — 레포/전역 룰과 동일)
-  const prevPermissionIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    const pid = currentPermission?.id ?? null;
-    if (pid && pid !== prevPermissionIdRef.current) {
-      prevPermissionIdRef.current = pid;
-      setTimeout(async () => {
-        if (prevPermissionIdRef.current !== pid) return;
-        // 스냅샷 시점과 현재가 다른 권한이면 무시 (이미 자동승인으로 제거된 경우)
-        if (currentPermission?.id !== pid) return
-        if (shouldPlaySound(sessionId, false, preferences ?? {}, repoId, overrideSource)) void playCompletionTick();
-        if (shouldPush(sessionId, preferences ?? {}, repoId, overrideSource)) {
-          const title = '승인이 필요합니다';
-          const pattern = (currentPermission as unknown as { pattern?: string[]; permission?: string })?.pattern?.[0] ?? (currentPermission as unknown as { permission?: string })?.permission ?? '';
-          const repoLabel = repo ? (repo.repoUrl ? repo.repoUrl.split("/").pop()?.replace(".git","") || repo.workspaceRel : repo.workspaceRel) : `repo ${repoId}`;
-          const sessLabel = (session as unknown as { title?: string })?.title || sessionId?.slice(0,8) || '';
-          const body = `${repoLabel} · ${sessLabel}${pattern ? ` — ${pattern}` : ''}`;
-          sendPushNotification(title, { body, tag: `perm-${pid}` }, id ? `/repos/${id}/sessions/${sessionId}` : `/session/${sessionId}`, preferences?.pushNotificationDuration ?? 0);
-        }
-      }, 1200);
-    } else if (!pid) {
-      prevPermissionIdRef.current = null;
-    }
-  }, [currentPermission?.id, preferences, sessionId, repoId, currentPermission, repo, session]);
-
-  // 질문 요청 도착 시에도 동일하게 알림
-  const prevQuestionIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    const qid = currentQuestion?.id ?? null;
-    if (qid && qid !== prevQuestionIdRef.current) {
-      prevQuestionIdRef.current = qid;
-      if (shouldPlaySound(sessionId, false, preferences ?? {}, repoId, overrideSource)) void playCompletionTick();
-      if (shouldPush(sessionId, preferences ?? {}, repoId, overrideSource)) {
-        const repoLabel = repo ? (repo.repoUrl ? repo.repoUrl.split("/").pop()?.replace(".git","") || repo.workspaceRel : repo.workspaceRel) : (repoId ? `repo ${repoId}` : 'Workspace');
-        const sessLabel = (session as unknown as { title?: string })?.title || sessionId?.slice(0,8) || '';
-        const body = `${repoLabel} · ${sessLabel}`;
-        sendPushNotification('질문이 도착했습니다', { body, tag: `q-${qid}` }, id ? `/repos/${id}/sessions/${sessionId}` : `/session/${sessionId}`, preferences?.pushNotificationDuration ?? 0);
-      }
-    } else if (!qid) {
-      prevQuestionIdRef.current = null;
-    }
-  }, [currentQuestion?.id, preferences, sessionId, repoId, currentQuestion, repo, session, id]);
+  // 권한/질문 도착 소리·푸시는 전역 /api/events(permission.asked/question.asked)가 담당한다.
+  // 이 화면 로컬 이펙트는 비활성 창에서 누락되어 제거했다.
 
   // billing 문구가 assistant 텍스트에 직접 포함된 경우(스트리밍 본문으로 전달)에도 토스트
   useEffect(() => {

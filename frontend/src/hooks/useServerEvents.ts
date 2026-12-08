@@ -12,6 +12,10 @@ export type ServerEventName =
   | 'session.turn-end'
   | 'session.retry'
   | 'file.changed'
+  | 'permission.asked'
+  | 'permission.resolved'
+  | 'question.asked'
+  | 'question.resolved'
   | 'tool.ended'
   | 'messages.changed'
   | 'opencode.health'
@@ -22,6 +26,10 @@ const EVENT_NAMES: ServerEventName[] = [
   'session.turn-end',
   'session.retry',
   'file.changed',
+  'permission.asked',
+  'permission.resolved',
+  'question.asked',
+  'question.resolved',
   'tool.ended',
   'messages.changed',
   'opencode.health',
@@ -67,6 +75,23 @@ async function notifyCompletion(
   const body = `세션 ${sessionId.slice(0, 8)}`
   const path = repoId != null ? `/repos/${repoId}/sessions/${sessionId}` : `/session/${sessionId}`
   await sendPushNotification(title, { body, tag: sessionId }, path, prefs.pushNotificationDuration ?? 0)
+}
+
+/** 승인/질문 도착: 화면이 비활성이어도 소리·OS 알림을 울린다. */
+async function notifyInputNeeded(
+  queryClient: QueryClient,
+  prefs: NotifyPrefs,
+  sessionId: string,
+  kind: 'permission' | 'question',
+): Promise<void> {
+  const statuses = queryClient.getQueryData<SessionStatusEntry[]>(STATUS_KEY)
+  const repoId = statuses?.find((s) => s.sessionId === sessionId)?.repoId ?? undefined
+  if (shouldPlaySound(sessionId, false, prefs, repoId)) void playCompletionTick()
+  if (!shouldPush(sessionId, prefs, repoId)) return
+  const title = kind === 'permission' ? '승인이 필요합니다' : '질문이 도착했습니다'
+  const tag = kind === 'permission' ? `perm-${sessionId}` : `q-${sessionId}`
+  const path = repoId != null ? `/repos/${repoId}/sessions/${sessionId}` : `/session/${sessionId}`
+  await sendPushNotification(title, { body: `세션 ${sessionId.slice(0, 8)}`, tag }, path, prefs.pushNotificationDuration ?? 0)
 }
 
 function applyStatus(queryClient: QueryClient, payload: Payload): void {
@@ -177,6 +202,15 @@ export function useServerEvents(): void {
         applyServerEvent(queryClient, name, data)
         if (name === 'session.turn-end' && typeof data.sessionId === 'string') {
           void notifyCompletion(queryClient, preferences ?? {}, data.sessionId, String(data.result ?? 'completed'))
+        }
+        if ((name === 'permission.asked' || name === 'question.asked') && typeof data.sessionId === 'string') {
+          void queryClient.invalidateQueries({ queryKey: STATUS_KEY })
+          void notifyInputNeeded(
+            queryClient,
+            preferences ?? {},
+            data.sessionId,
+            name === 'permission.asked' ? 'permission' : 'question',
+          )
         }
       })
     }
