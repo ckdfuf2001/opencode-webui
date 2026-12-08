@@ -75,7 +75,7 @@ interface PowerPointViewerHandle {
   getActiveSlideIndex?: () => number
 }
 
-export default function PptxViewer({ data, fileName, editing, savePath, onFail, titleBarSlot, standalone = false, persistOverride, registerSaver, part }: { data: ArrayBuffer; fileName?: string; editing: boolean; savePath?: string; onFail: () => void; titleBarSlot?: ReactNode; standalone?: boolean; persistOverride?: (bytes: Uint8Array) => Promise<boolean>; registerSaver?: (s: AttachmentSaver | null) => void; part?: string }) {
+export default function PptxViewer({ data, fileName, editing, savePath, onFail, titleBarSlot, standalone = false, persistOverride, registerSaver, part, onRequestReload }: { data: ArrayBuffer; fileName?: string; editing: boolean; savePath?: string; onFail: () => void; titleBarSlot?: ReactNode; standalone?: boolean; persistOverride?: (bytes: Uint8Array) => Promise<boolean>; registerSaver?: (s: AttachmentSaver | null) => void; part?: string; onRequestReload?: () => void }) {
   // lib는 768px 미만에서 썸네일 패널을 숨기고 모바일 바/시트로 바꾼다.
   // 보기 모드에서도 좁은 화면에선 모바일 바를 켜야 슬라이드 시트에 닿는다.
   // (데스크톱은 editing 그대로라 변화 없음)
@@ -207,27 +207,31 @@ export default function PptxViewer({ data, fileName, editing, savePath, onFail, 
   // data identity가 바뀌었다 = outer가 디스크를 다시 받아온 것이다.
   // 이때 저장 중이던 구 바이트(savedBytes/latestSaved)를 버려야
   // 새 baseContent가 보인다.
+  const prevDataRef = useRef<ArrayBuffer | null>(null)
   useEffect(() => {
-    if (!resetPendingRef.current) return
-    resetPendingRef.current = false
-    if (resetFallbackTimer.current) {
-      clearTimeout(resetFallbackTimer.current)
-      resetFallbackTimer.current = null
-    }
-    setSavedBytes(null)
-    latestSavedRef.current = null
-    setReloadKey((v) => v + 1)
-    setSlideIdx(0)
-    setCurSlide(0)
-    setRenameSessionKey((v) => v + 1)
-    return () => {
+    const prev = prevDataRef.current
+    prevDataRef.current = data
+    if (!prev || prev === data) return
+    if (resetPendingRef.current) {
+      resetPendingRef.current = false
       if (resetFallbackTimer.current) {
         clearTimeout(resetFallbackTimer.current)
         resetFallbackTimer.current = null
       }
+      setSavedBytes(null)
+      latestSavedRef.current = null
+      setReloadKey((v) => v + 1)
+      setSlideIdx(0)
+      setCurSlide(0)
+      setRenameSessionKey((v) => v + 1)
+      return
     }
-    // data가 바뀔 때만 돈다 (resetPending일 때).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // MCP/외부 편집으로 디스크 바이트가 바뀐 경우: 방 연결은 유지한 채
+    // 안쪽 뷰어만 새 데이터로 다시 그린다 (미저장 편집이 있으면 보류).
+    if (!unsavedLocalEditRef.current) {
+      setReloadKey((v) => v + 1)
+      showToast.info('AI가 문서를 수정해 새 내용을 불러왔습니다')
+    }
   }, [data])
   // 신원 단일 통로: collab-user (presence·코멘트 공통).
   const [collabUser, saveCollabUser] = useCollabUser()
@@ -1890,7 +1894,9 @@ writeBackHaltedRef.current = false
           // MCP 등 외부 편집이 감지되면, 로컬 미저장 편집이 없을 때만 자동 새로고침한다.
           // 미저장 편집이 있으면 기존 배너로 수동 확인을 유지한다.
           if (!unsavedLocalEditRef.current) {
-            reloadAfterServerReset(session, { toast: '문서가 변경되어 다시 열었습니다' })
+            // 방 연결을 유지한 채 새 바이트만 다시 받는다 (전체 리셋 대신).
+            if (onRequestReload) onRequestReload()
+            else reloadAfterServerReset(session, { toast: '문서가 변경되어 다시 열었습니다' })
           } else {
             setCollabNotice('외부에서 변경됨 — 다시 열기 (자동 병합 없음).')
           }
@@ -1946,7 +1952,8 @@ writeBackHaltedRef.current = false
         }
         if (lock.externalChanged) {
           if (!unsavedLocalEditRef.current) {
-            reloadAfterServerReset(c.session, { toast: '문서가 변경되어 다시 열었습니다' })
+            if (onRequestReload) onRequestReload()
+            else reloadAfterServerReset(c.session, { toast: '문서가 변경되어 다시 열었습니다' })
           } else {
             setCollabNotice('외부에서 변경됨 — 다시 열기 (자동 병합 없음).')
           }

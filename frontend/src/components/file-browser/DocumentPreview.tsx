@@ -873,7 +873,9 @@ export function DocumentPreview({ file, refreshKey = 0, onEditingChange, onDone,
         )
       }
       return (
-        <ViewerLoadBoundary key={bkey} onRetry={retryViewer} onPdf={() => setPdfMode(true)}>
+        // fileReloadKey를 key에서 제외: 새 바이트는 data prop으로만 전달해
+        // PptxViewer의 collab 연결(WebSocket)을 끊지 않는다.
+        <ViewerLoadBoundary key={`${file.path}#${viewerRetry}`} onRetry={retryViewer} onPdf={() => setPdfMode(true)}>
           <PptxViewer
             key={file.path}
             data={raw}
@@ -882,6 +884,7 @@ export function DocumentPreview({ file, refreshKey = 0, onEditingChange, onDone,
             savePath={file.path}
             titleBarSlot={editing ? pptxEditorActions : undefined}
             onFail={() => setPdfMode(true)}
+            onRequestReload={() => setFileReloadKey((k) => k + 1)}
           />
         </ViewerLoadBoundary>
       )
