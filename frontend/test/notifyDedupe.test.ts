@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claimOnce, shouldRingForTurnEnd } from '../src/lib/notifyDedupe'
+import { claimOnce, sessionIdFromPath, shouldRingForTurnEnd } from '../src/lib/notifyDedupe'
 
 function fakeStorage() {
   const map = new Map<string, string>()
@@ -19,6 +19,12 @@ describe('알림 중복·조건', () => {
   it('취소는 설정이 꺼져 있으면 울리지 않는다', () => {
     expect(shouldRingForTurnEnd('aborted', { completionSoundOnCancel: false })).toBe(false)
     expect(shouldRingForTurnEnd('aborted', { completionSoundOnCancel: true })).toBe(true)
+  })
+
+  it('현재 화면의 세션 ID를 URL에서 읽는다', () => {
+    expect(sessionIdFromPath('/repos/8/sessions/ses_abc')).toBe('ses_abc')
+    expect(sessionIdFromPath('/session/ses_xyz')).toBe('ses_xyz')
+    expect(sessionIdFromPath('/repos/8')).toBeNull()
   })
 
   it('같은 이벤트는 한 탭만 처리한다', () => {

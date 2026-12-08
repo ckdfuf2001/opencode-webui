@@ -5,7 +5,7 @@ import type { SessionStatusEntry } from '@/api/session-status'
 import { useSettings } from './useSettings'
 import { playCompletionTick } from '@/lib/sounds'
 import { sendPushNotification, shouldPlaySound, shouldPush } from '@/lib/notifications'
-import { claimOnce, shouldRingForTurnEnd } from '@/lib/notifyDedupe'
+import { claimOnce, sessionIdFromPath, shouldRingForTurnEnd } from '@/lib/notifyDedupe'
 
 export type ServerEventName =
   | 'snapshot'
@@ -213,9 +213,14 @@ export function useServerEvents(): void {
         const data = payloadOf(e)
         applyServerEvent(queryClient, name, data)
         const isNotify = name === 'session.turn-end' || name === 'permission.asked' || name === 'question.asked'
+        // 지금 화면에 열린 세션의 알림만 울린다 (다른 세션 완료까지 소리내던 문제).
+        const current = typeof window !== 'undefined' ? sessionIdFromPath(window.location.pathname) : null
+        if (isNotify && current && typeof data.sessionId === 'string' && data.sessionId !== current) return
         // 여러 탭이 열려 있어도 같은 이벤트는 한 탭만 소리/푸시를 낸다.
         if (isNotify && typeof window !== 'undefined') {
-          const key = `webui-notify:${name}:${JSON.stringify(data)}`
+          // SSE id가 있으면 그걸로, 없으면 payload로 중복을 판정한다.
+          const eid = (e as MessageEvent).lastEventId
+          const key = `webui-notify:${name}:${eid || JSON.stringify(data)}`
           if (!claimOnce(window.localStorage, key)) return
         }
         if (name === 'session.turn-end' && typeof data.sessionId === 'string') {

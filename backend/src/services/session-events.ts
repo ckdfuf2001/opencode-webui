@@ -134,7 +134,8 @@ export function handleSessionEvent(
   }
 
   if (type === 'permission.asked' || type === 'permission.v2.asked') {
-    emitWebuiEvent('permission.asked', { sessionId })
+    const id = typeof props.id === 'string' ? props.id : typeof props.permissionID === 'string' ? props.permissionID : undefined
+    emitWebuiEvent('permission.asked', id ? { sessionId, id } : { sessionId })
     return
   }
   if (type === 'permission.replied' || type === 'permission.v2.replied') {
@@ -142,7 +143,8 @@ export function handleSessionEvent(
     return
   }
   if (type === 'question.asked' || type === 'question.v2.asked') {
-    emitWebuiEvent('question.asked', { sessionId })
+    const id = typeof props.id === 'string' ? props.id : typeof props.questionID === 'string' ? props.questionID : undefined
+    emitWebuiEvent('question.asked', id ? { sessionId, id } : { sessionId })
     return
   }
   if (type === 'question.replied' || type === 'question.v2.replied') {

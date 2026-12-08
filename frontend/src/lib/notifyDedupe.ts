@@ -8,6 +8,12 @@ export function shouldRingForTurnEnd(
   return false
 }
 
+/** 현재 화면이 보고 있는 세션 ID (없으면 null). */
+export function sessionIdFromPath(pathname: string): string | null {
+  const m = pathname.match(/\/sessions\/([^/?#]+)/) ?? pathname.match(/\/session\/([^/?#]+)/)
+  return m?.[1] ?? null
+}
+
 type StorageLike = {
   getItem(key: string): string | null
   setItem(key: string, value: string): void
