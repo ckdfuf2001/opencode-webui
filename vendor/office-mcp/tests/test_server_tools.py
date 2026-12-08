@@ -1,3 +1,5 @@
+import base64
+import io
 import json
 import re
 from pathlib import Path
@@ -190,6 +192,35 @@ class TestCollabTools:
         assert calls[-1][1] == "http://test-webui/api/collab/save"
         assert calls[-1][2]["baseHash"] == "H"
         assert calls[-1][2]["epoch"] == "e1"
+        saved = docx.Document(io.BytesIO(base64.b64decode(calls[-1][2]["bytesB64"])))
+        notes = [c.text for c in saved.comments]
+        assert any("AI #1" in t and "collab_doc_replace" in t for t in notes)
+
+    def test_collab_xlsx_set_cell_leaves_numbered_comment(self, monkeypatch, tmp_path):
+        from openpyxl import Workbook
+
+        calls = []
+
+        def fake_http_json(method, url, payload=None):
+            calls.append((method, url, payload))
+            if url.endswith("/collab/session"):
+                return {"roomId": "r1", "epoch": "e1", "lastHash": "H", "path": "a.xlsx"}
+            return {"saved": True, "newHash": "NH"}
+
+        monkeypatch.setattr(server, "_http_json", fake_http_json)
+        monkeypatch.setenv("OPCODE_WEBUI_BACKEND", "http://test-webui")
+        monkeypatch.setenv("OPCODE_WEBUI_REPOS", str(tmp_path))
+        target = tmp_path / "a.xlsx"
+        wb = Workbook()
+        wb.active["A1"] = "x"
+        wb.save(target)
+
+        res = server.collab_xlsx_set_cell("a.xlsx", "Sheet", "B2", 42)
+        assert res["ok"] is True
+        from openpyxl import load_workbook
+        saved = load_workbook(io.BytesIO(base64.b64decode(calls[-1][2]["bytesB64"])))
+        assert "AI #1" in (saved["Sheet"]["B2"].comment.text or "")
+        assert "collab_xlsx_set_cell" in (saved["Sheet"]["B2"].comment.text or "")
 
 
 class _FakeHttpResponse:

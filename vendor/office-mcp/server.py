@@ -27,6 +27,7 @@ import io
 import json
 import logging
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -2784,6 +2785,15 @@ def _collab_save(path: str, payload: bytes, base_hash: str, room_id: str, epoch:
     return {"ok": True, "result": body}
 
 
+def _next_ai_seq(texts: list[str]) -> int:
+    seq = 0
+    for text in texts:
+        m = re.search(r"AI #(\d+)", text or "")
+        if m:
+            seq = max(seq, int(m.group(1)))
+    return seq + 1
+
+
 @server.tool()
 def collab_doc_replace(path: str, old: str, new: str, replace_all: bool = True) -> dict[str, Any]:
     """Replaces text in a .docx through the collab room (no Office COM, no external-change banner)."""
@@ -2814,6 +2824,12 @@ def collab_doc_replace(path: str, old: str, new: str, replace_all: bool = True) 
                     count += 1
         if not count:
             return {"ok": False, "error": {"type": "NoMatch", "message": f"Text not found: {old}"}}
+        seq = _next_ai_seq([c.text for c in doc.comments])
+        doc.comments.add_comment(
+            f"AI #{seq}: collab_doc_replace '{old}' -> '{new}' ({count}회)",
+            author="AI",
+            initials="AI",
+        )
         out = io.BytesIO()
         doc.save(out)
         result = _collab_save(target, out.getvalue(), base_hash, str(session["roomId"]), str(session["epoch"]))
@@ -2842,6 +2858,16 @@ def collab_xlsx_set_cell(path: str, sheet: str, cell_ref: str, value: Any) -> di
         wb = load_workbook(io.BytesIO(payload))
         ws = wb[sheet] if sheet else wb.active
         ws[cell_ref] = value
+        from openpyxl.comments import Comment
+        existing = [
+            cell.comment.text
+            for sheet_obj in wb.worksheets
+            for row in sheet_obj.iter_rows()
+            for cell in row
+            if cell.comment
+        ]
+        seq = _next_ai_seq(existing)
+        ws[cell_ref].comment = Comment(f"AI #{seq}: collab_xlsx_set_cell {cell_ref} = {value!r}", "AI")
         out = io.BytesIO()
         wb.save(out)
         return _collab_save(target, out.getvalue(), str(session.get("lastHash") or ""), str(session["roomId"]), str(session["epoch"]))
