@@ -21,7 +21,9 @@ first tool call. You can also start it by hand:
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import io
 import json
 import logging
 import os
@@ -327,7 +329,8 @@ server = _McpServer(
         "image_read runs OCR on png/jpg/etc with word boxes (bundled Tesseract first). "
         "embedded_* tools list/extract/replace OLE package objects embedded in "
         "xlsx/xls/pptx/ppt/docx/doc. read_document/edit_document/"
-        "download_attachment are drop-in compat for the old doc-reader."
+        "download_attachment are drop-in compat for the old doc-reader. "
+        "collab_* tools edit docx/xlsx through the web collab room (no COM, no external-change banner)."
     ),
 )
 
@@ -2741,6 +2744,107 @@ def embedded_replace(path: str, replacement: str, index: int = -1, part: str = "
                 "message": str(last_err),
             },
         }
+    except Exception as exc:
+        return {"ok": False, "error": {"type": type(exc).__name__, "message": str(exc)}}
+
+
+@server.tool()
+def collab_open(path: str) -> dict[str, Any]:
+    """Starts (or joins) the web collab room for a document, returns epoch/base hash."""
+    try:
+        from opencode_ext.msg import resolve_path as _resolve
+
+        target = _resolve(path)
+        body = _http_json(
+            "POST",
+            f"{_webui_backend()}/api/collab/session",
+            {"path": _ws_rel(target), "clientId": int.from_bytes(os.urandom(4), "big") % 2_000_000_000},
+        )
+        return {"ok": True, "result": body}
+    except Exception as exc:
+        return {"ok": False, "error": {"type": type(exc).__name__, "message": str(exc)}}
+
+
+def _webui_backend() -> str:
+    return (os.environ.get("OPCODE_WEBUI_BACKEND") or "http://127.0.0.1:5002").rstrip("/")
+
+
+def _collab_save(path: str, payload: bytes, base_hash: str, room_id: str, epoch: str) -> dict[str, Any]:
+    body = _http_json(
+        "POST",
+        f"{_webui_backend()}/api/collab/save",
+        {
+            "roomId": room_id,
+            "clientId": int.from_bytes(os.urandom(4), "big") % 2_000_000_000,
+            "bytesB64": base64.b64encode(payload).decode("ascii"),
+            "baseHash": base_hash,
+            "epoch": epoch,
+        },
+    )
+    return {"ok": True, "result": body}
+
+
+@server.tool()
+def collab_doc_replace(path: str, old: str, new: str, replace_all: bool = True) -> dict[str, Any]:
+    """Replaces text in a .docx through the collab room (no Office COM, no external-change banner)."""
+    try:
+        import docx
+        from opencode_ext.msg import resolve_path as _resolve
+
+        target = _resolve(path)
+        opened = collab_open(target)
+        if not opened.get("ok"):
+            return opened
+        session = opened["result"]
+        if session.get("stale"):
+            return {"ok": False, "error": {"type": "StaleRoom", "message": "Room is stale — reload first"}}
+        with open(target, "rb") as fh:
+            payload = fh.read()
+        base_hash = str(session.get("lastHash") or "")
+        doc = docx.Document(io.BytesIO(payload))
+        count = 0
+        for p in doc.paragraphs:
+            if old in p.text:
+                for run in p.runs:
+                    if old in run.text:
+                        run.text = run.text.replace(old, new, -1 if replace_all else 1)
+                        count += 1
+                if not any(old in r.text for r in p.runs) and old in p.text:
+                    p.text = p.text.replace(old, new, -1 if replace_all else 1)
+                    count += 1
+        if not count:
+            return {"ok": False, "error": {"type": "NoMatch", "message": f"Text not found: {old}"}}
+        out = io.BytesIO()
+        doc.save(out)
+        result = _collab_save(target, out.getvalue(), base_hash, str(session["roomId"]), str(session["epoch"]))
+        result["result"]["replaced"] = count
+        return result
+    except Exception as exc:
+        return {"ok": False, "error": {"type": type(exc).__name__, "message": str(exc)}}
+
+
+@server.tool()
+def collab_xlsx_set_cell(path: str, sheet: str, cell_ref: str, value: Any) -> dict[str, Any]:
+    """Sets one cell in an .xlsx through the collab room (no Office COM)."""
+    try:
+        from openpyxl import load_workbook
+        from opencode_ext.msg import resolve_path as _resolve
+
+        target = _resolve(path)
+        opened = collab_open(target)
+        if not opened.get("ok"):
+            return opened
+        session = opened["result"]
+        if session.get("stale"):
+            return {"ok": False, "error": {"type": "StaleRoom", "message": "Room is stale — reload first"}}
+        with open(target, "rb") as fh:
+            payload = fh.read()
+        wb = load_workbook(io.BytesIO(payload))
+        ws = wb[sheet] if sheet else wb.active
+        ws[cell_ref] = value
+        out = io.BytesIO()
+        wb.save(out)
+        return _collab_save(target, out.getvalue(), str(session.get("lastHash") or ""), str(session["roomId"]), str(session["epoch"]))
     except Exception as exc:
         return {"ok": False, "error": {"type": type(exc).__name__, "message": str(exc)}}
 

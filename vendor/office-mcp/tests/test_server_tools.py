@@ -145,6 +145,53 @@ class TestTools:
         assert client.calls == []
 
 
+class TestCollabTools:
+    def test_collab_open_uses_backend_session_endpoint(self, monkeypatch, tmp_path):
+        calls = []
+
+        def fake_http_json(method, url, payload=None):
+            calls.append((method, url, payload))
+            return {"roomId": "r1", "epoch": "e1", "lastHash": "H", "path": "x/a.docx"}
+
+        monkeypatch.setattr(server, "_http_json", fake_http_json)
+        monkeypatch.setenv("OPCODE_WEBUI_BACKEND", "http://test-webui")
+        doc = tmp_path / "a.docx"
+        doc.write_bytes(b"x")
+        monkeypatch.setenv("OPCODE_WEBUI_REPOS", str(tmp_path))
+
+        res = server.collab_open("a.docx")
+        assert res["ok"] is True
+        assert res["result"]["roomId"] == "r1"
+        assert calls[0][0] == "POST"
+        assert calls[0][1] == "http://test-webui/api/collab/session"
+
+    def test_collab_doc_replace_goes_through_collab_save(self, monkeypatch, tmp_path):
+        import docx
+
+        calls = []
+
+        def fake_http_json(method, url, payload=None):
+            calls.append((method, url, payload))
+            if url.endswith("/collab/session"):
+                return {"roomId": "r1", "epoch": "e1", "lastHash": "H", "path": "a.docx"}
+            return {"saved": True, "newHash": "NH"}
+
+        monkeypatch.setattr(server, "_http_json", fake_http_json)
+        monkeypatch.setenv("OPCODE_WEBUI_BACKEND", "http://test-webui")
+        monkeypatch.setenv("OPCODE_WEBUI_REPOS", str(tmp_path))
+        target = tmp_path / "a.docx"
+        d = docx.Document()
+        d.add_paragraph("hello old world")
+        d.save(target)
+
+        res = server.collab_doc_replace("a.docx", "old", "new")
+        assert res["ok"] is True
+        assert res["result"]["replaced"] >= 1
+        assert calls[-1][1] == "http://test-webui/api/collab/save"
+        assert calls[-1][2]["baseHash"] == "H"
+        assert calls[-1][2]["epoch"] == "e1"
+
+
 class _FakeHttpResponse:
     """Minimal stand-in for what urllib.request.urlopen() returns - just
     enough for the `with urlopen(...) as resp: resp.read()` shape."""
