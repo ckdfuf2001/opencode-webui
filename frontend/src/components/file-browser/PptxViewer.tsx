@@ -1887,7 +1887,13 @@ writeBackHaltedRef.current = false
       setMetaTick((v) => v + 1)
         trackAiBlocked(meta.aiBlockedAt)
         if (meta.externalChanged) {
-          setCollabNotice('외부에서 변경됨 — 다시 열기 (자동 병합 없음).')
+          // MCP 등 외부 편집이 감지되면, 로컬 미저장 편집이 없을 때만 자동 새로고침한다.
+          // 미저장 편집이 있으면 기존 배너로 수동 확인을 유지한다.
+          if (!unsavedLocalEditRef.current) {
+            reloadAfterServerReset(session, { toast: '문서가 변경되어 다시 열었습니다' })
+          } else {
+            setCollabNotice('외부에서 변경됨 — 다시 열기 (자동 병합 없음).')
+          }
         }
         // C6c-1: 미뤄진 파트 변경 알림. 해소(리셋·재입장) 후에는 meta에서 빠지므로 꺼진다.
         setPartChangePending(meta.hasPendingPartChange === true)
@@ -1939,7 +1945,11 @@ writeBackHaltedRef.current = false
           c.session.knownHash = lock.lastHash
         }
         if (lock.externalChanged) {
-          setCollabNotice('외부에서 변경됨 — 다시 열기 (자동 병합 없음).')
+          if (!unsavedLocalEditRef.current) {
+            reloadAfterServerReset(c.session, { toast: '문서가 변경되어 다시 열었습니다' })
+          } else {
+            setCollabNotice('외부에서 변경됨 — 다시 열기 (자동 병합 없음).')
+          }
         }
         // role 판정은 reconcile(meta 기준)이 전담한다 — 여기서 flip·flush·리마운트 금지.
         reconcileCollab()

@@ -4,6 +4,7 @@ export type WebuiEventName =
   | 'session.status'
   | 'session.turn-end'
   | 'session.retry'
+  | 'file.changed'
   | 'tool.ended'
   | 'permission.asked'
   | 'permission.resolved'

@@ -51,6 +51,15 @@ describe('server event apply', () => {
     expect(qc.data.get(JSON.stringify(retryKey('s1')))).toBeNull()
   })
 
+  it('file.changed는 파일 쿼리를 무효화한다', () => {
+    const qc = fakeClient()
+    applyServerEvent(qc as never, 'file.changed' as never, { path: '/x/y.docx' })
+    const opts = qc.invalidated[0]?.[0] as { predicate?: (q: { queryKey: unknown[] }) => boolean }
+    expect(opts.predicate?.({ queryKey: ['file', 'a'] })).toBe(true)
+    expect(opts.predicate?.({ queryKey: ['files'] })).toBe(true)
+    expect(opts.predicate?.({ queryKey: ['opencode', 'messages'] })).toBe(false)
+  })
+
   it('snapshot은 상태 목록 전체를 교체한다', () => {
     const qc = fakeClient()
     applyServerEvent(qc as never, 'snapshot', { sessions: [{ sessionId: 's1', status: 'busy' }] })

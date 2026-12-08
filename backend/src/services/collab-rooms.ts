@@ -10,6 +10,7 @@ import { resolveWorkspaceFile, workspaceRootAbs } from './files'
 import { readLibPresence } from '@opencode-webui/shared/lib/collab-presence'
 import { writeFileContent } from './file-operations'
 import { logger } from '../utils/logger'
+import { emitWebuiEvent } from './event-bus'
 import JSZip from 'jszip'
 import {
   anchorHashOf,
@@ -1109,6 +1110,8 @@ function startWatch(room: CollabRoom): void {
             if (!room.externalChanged) {
               logger.warn(`Collab room ${room.id}: external change detected (not from owner save)`)
               room.externalChanged = true
+              // MCP 등 외부 편집을 웹 뷰어에도 보이게 전파한다 (PPTX는 자동 리로드, 나머지는 캐시 무효화).
+              emitWebuiEvent('file.changed', { path: room.path })
               broadcastMeta(room)
             }
             return

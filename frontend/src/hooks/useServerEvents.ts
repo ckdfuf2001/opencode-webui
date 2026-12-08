@@ -11,6 +11,7 @@ export type ServerEventName =
   | 'session.status'
   | 'session.turn-end'
   | 'session.retry'
+  | 'file.changed'
   | 'tool.ended'
   | 'messages.changed'
   | 'opencode.health'
@@ -20,6 +21,7 @@ const EVENT_NAMES: ServerEventName[] = [
   'session.status',
   'session.turn-end',
   'session.retry',
+  'file.changed',
   'tool.ended',
   'messages.changed',
   'opencode.health',
@@ -128,6 +130,12 @@ export function applyServerEvent(queryClient: QueryClient, name: ServerEventName
   }
   if (name === 'opencode.health') {
     queryClient.setQueryData<boolean>(HEALTH_KEY, payload.state === 'up')
+    return
+  }
+  if ((name as string) === 'file.changed') {
+    queryClient.invalidateQueries({
+      predicate: (q) => q.queryKey[0] === 'file' || q.queryKey[0] === 'files',
+    })
     return
   }
   const sessionId = payload.sessionId
