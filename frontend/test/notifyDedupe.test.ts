@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claimOnce, sessionIdFromPath, shouldRingForTurnEnd } from '../src/lib/notifyDedupe'
+import { claimOnce, sessionIdFromPath, shouldHandleNotification, shouldRingForTurnEnd } from '../src/lib/notifyDedupe'
 
 function fakeStorage() {
   const map = new Map<string, string>()
@@ -25,6 +25,15 @@ describe('알림 중복·조건', () => {
     expect(sessionIdFromPath('/repos/8/sessions/ses_abc')).toBe('ses_abc')
     expect(sessionIdFromPath('/session/ses_xyz')).toBe('ses_xyz')
     expect(sessionIdFromPath('/repos/8')).toBeNull()
+  })
+
+  it('마지막으로 활성화된 탭만 알림을 처리한다', () => {
+    const s = fakeStorage()
+    expect(shouldHandleNotification(s, 'tab-a')).toBe(true)
+    expect(shouldHandleNotification(s, 'tab-b')).toBe(false)
+    s.setItem('webui-notify-active-tab', 'tab-b')
+    expect(shouldHandleNotification(s, 'tab-b')).toBe(true)
+    expect(shouldHandleNotification(s, 'tab-a')).toBe(false)
   })
 
   it('같은 이벤트는 한 탭만 처리한다', () => {

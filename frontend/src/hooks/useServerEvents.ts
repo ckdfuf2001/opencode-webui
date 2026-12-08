@@ -1,11 +1,11 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { API_BASE_URL } from '@/config'
 import type { SessionStatusEntry } from '@/api/session-status'
 import { useSettings } from './useSettings'
 import { playCompletionTick } from '@/lib/sounds'
 import { sendPushNotification, shouldPlaySound, shouldPush } from '@/lib/notifications'
-import { claimOnce, sessionIdFromPath, shouldRingForTurnEnd } from '@/lib/notifyDedupe'
+import { ACTIVE_TAB_KEY, claimOnce, sessionIdFromPath, shouldHandleNotification, shouldRingForTurnEnd } from '@/lib/notifyDedupe'
 
 export type ServerEventName =
   | 'snapshot'
@@ -190,6 +190,31 @@ export function applyServerEvent(queryClient: QueryClient, name: ServerEventName
 export function useServerEvents(): void {
   const queryClient = useQueryClient()
   const { preferences } = useSettings()
+  // 탭 식별자: 같은 탭은 새로고침해도 유지된다.
+  const tabIdRef = useRef('')
+  if (!tabIdRef.current) {
+    try {
+      tabIdRef.current = sessionStorage.getItem('webui-tab-id') || crypto.randomUUID()
+      sessionStorage.setItem('webui-tab-id', tabIdRef.current)
+    } catch {
+      tabIdRef.current = Math.random().toString(36).slice(2)
+    }
+  }
+
+  // 마지막으로 포커스된 탭만 소리/푸시를 낸다. 창이 비활성이어도 이 탭이 유지된다.
+  useEffect(() => {
+    const activate = () => {
+      try { localStorage.setItem(ACTIVE_TAB_KEY, tabIdRef.current) } catch {}
+    }
+    activate()
+    window.addEventListener('focus', activate)
+    const onVisible = () => { if (document.visibilityState === 'visible') activate() }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.removeEventListener('focus', activate)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [])
 
   useEffect(() => {
     let source: EventSource | null = null
@@ -216,6 +241,8 @@ export function useServerEvents(): void {
         // 지금 화면에 열린 세션의 알림만 울린다 (다른 세션 완료까지 소리내던 문제).
         const current = typeof window !== 'undefined' ? sessionIdFromPath(window.location.pathname) : null
         if (isNotify && current && typeof data.sessionId === 'string' && data.sessionId !== current) return
+        // 활성 탭이 아니면 다른 세션 탭에서 소리가 겹치지 않게 알림을 내지 않는다.
+        if (isNotify && typeof window !== 'undefined' && !shouldHandleNotification(window.localStorage, tabIdRef.current)) return
         // 여러 탭이 열려 있어도 같은 이벤트는 한 탭만 소리/푸시를 낸다.
         if (isNotify && typeof window !== 'undefined') {
           // SSE id가 있으면 그걸로, 없으면 payload로 중복을 판정한다.

@@ -20,6 +20,22 @@ type StorageLike = {
   removeItem(key: string): void
 }
 
+export const ACTIVE_TAB_KEY = 'webui-notify-active-tab'
+
+/** 마지막으로 활성화된 탭만 알림을 처리한다 (다른 세션 탭 소리 동시 재생 방지). */
+export function shouldHandleNotification(storage: StorageLike, tabId: string): boolean {
+  try {
+    const cur = storage.getItem(ACTIVE_TAB_KEY)
+    if (!cur) {
+      storage.setItem(ACTIVE_TAB_KEY, tabId)
+      return true
+    }
+    return cur === tabId
+  } catch {
+    return true
+  }
+}
+
 /** 여러 탭이 같은 이벤트에 동시에 알림을 내지 않도록 첫 탭만 통과시킨다. */
 export function claimOnce(
   storage: StorageLike,
