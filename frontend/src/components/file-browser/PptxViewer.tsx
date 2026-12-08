@@ -230,7 +230,6 @@ export default function PptxViewer({ data, fileName, editing, savePath, onFail, 
     // 안쪽 뷰어만 새 데이터로 다시 그린다 (미저장 편집이 있으면 보류).
     if (!unsavedLocalEditRef.current) {
       setReloadKey((v) => v + 1)
-      showToast.info('AI가 문서를 수정해 새 내용을 불러왔습니다')
     }
   }, [data])
   // 신원 단일 통로: collab-user (presence·코멘트 공통).

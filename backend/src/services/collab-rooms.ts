@@ -129,6 +129,8 @@ export interface CollabRoom {
   emptySince: number | null
   watcher: FSWatcher | null
   watchTimer: ReturnType<typeof setTimeout> | null
+  /** AI 편집자로 보이는 임시 presence 해제 타이머. */
+  aiPresenceTimer?: ReturnType<typeof setTimeout> | null
   /** 마지막으로 우리가 저장한(또는 room 생성 시 읽은) 해시. */
   lastHash: string
   /**
@@ -689,6 +691,29 @@ function broadcastMeta(room: CollabRoom): void {
   broadcast(room, encodeMeta(room))
 }
 
+/**
+ * MCP가 문서를 고친 직후, 사람이 접속한 것처럼 "AI" presence를 잠깐 게시한다.
+ * 클라이언트의 presence 목록에 나타나고 '보기(팔로우)'로 슬라이드를 따라갈 수 있다.
+ */
+function pulseAiPresence(room: CollabRoom, where: string, slide = 1): void {
+  try {
+    room.awareness.setLocalState({
+      app: { id: 'ai', name: 'AI', color: '#f59e0b', mode: 'edit', device: 'desktop', slide, where },
+      lastUpdated: Date.now(),
+    })
+    broadcast(room, encodeAwareness([room.awareness.clientID], room.awareness))
+    if (room.aiPresenceTimer) clearTimeout(room.aiPresenceTimer)
+    room.aiPresenceTimer = setTimeout(() => {
+      try {
+        room.awareness.setLocalState(null)
+        broadcast(room, encodeAwareness([room.awareness.clientID], room.awareness))
+      } catch {}
+    }, 15_000)
+    const t = room.aiPresenceTimer as unknown as { unref?: () => void }
+    if (typeof t.unref === 'function') t.unref()
+  } catch {}
+}
+
 /** C6N: 미뤄진 파트 변경 알림 페이로드 (lib transport가 받아 배너를 띄운다). */
 function encodePartPending(roomId: string): Uint8Array {
   const e = encoding.createEncoder()
@@ -1112,6 +1137,7 @@ function startWatch(room: CollabRoom): void {
               room.externalChanged = true
               // MCP 등 외부 편집을 웹 뷰어에도 보이게 전파한다 (PPTX는 자동 리로드, 나머지는 캐시 무효화).
               emitWebuiEvent('file.changed', { path: room.path })
+              pulseAiPresence(room, '외부 편집')
               broadcastMeta(room)
             }
             return
@@ -2326,6 +2352,7 @@ export async function applySave(
       path: room.part ? room.part.parentAbs : room.path,
       hash: newHash,
     })
+    pulseAiPresence(room, 'MCP 편집')
     const r: { newHash: string } = { newHash: newHash }
     return r
   })
