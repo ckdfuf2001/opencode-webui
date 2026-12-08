@@ -231,6 +231,18 @@ describe('bash-watchdog (backend)', () => {
     expect(bashRetryMessage(1_800_000, 2, 'npm test')).toContain('7200000 ms')
   })
 
+  it('승인 대기 중이면 기한이 지나도 abort하지 않고 미룬다', async () => {
+    const now = Date.now()
+    const running = part({ rawStart: now, timeUpdated: now, messageCreated: now })
+    const { deps, calls } = makeDeps({ listBashParts: async () => [running], hasPendingPermission: () => true })
+    const wd = createBashWatchdog(deps)
+    wd.arm(running)
+    await vi.advanceTimersByTimeAsync(125_001)
+    expect(calls.idle).toEqual([])
+    expect(calls.orphan).toEqual([])
+    expect(calls.abort).toEqual([])
+  })
+
   it('part running 기한 타이머가 만료되면 idle+orphan+abort 하고 clear면 취소된다', async () => {
     const now = Date.now()
     const running = part({ rawStart: now, timeUpdated: now, messageCreated: now })

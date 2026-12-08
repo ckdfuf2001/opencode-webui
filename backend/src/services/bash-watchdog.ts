@@ -1,5 +1,5 @@
 import type { Database } from 'bun:sqlite'
-import { listBusySessionStatus, markPartOrphan, markSessionStatusIdle } from '../db/session-status-queries'
+import { getSessionStatusRow, listBusySessionStatus, markPartOrphan, markSessionStatusIdle } from '../db/session-status-queries'
 import { abortQueueInFlight, enqueueQueuedChat, flushQueueForSession } from './chat-queue'
 import { resolveLiveDirectory } from './command-runs'
 import { opencodeServerManager } from './opencode-single-server'
@@ -83,6 +83,8 @@ export interface BashWatchdogDeps {
   abortInFlight(sessionId: string): void
   /** opencode 턴 자체를 abort — 안 그러면 서버가 busy로 남는다. */
   abortOpencodeSession?(sessionId: string): void | Promise<void>
+  /** 사용자 승인 대기 중이면 bash 고착이 아니므로 기한을 미룬다. */
+  hasPendingPermission?(sessionId: string): boolean
   /** abort 뒤 같은 세션에 재시도 채팅을 넣는다 (LLM이 timeout을 늘려 재실행). */
   enqueueRetryChat?(sessionId: string, text: string, directory: string): void
   logInfo(message: string): void
@@ -194,6 +196,12 @@ export function createBashWatchdog(deps: BashWatchdogDeps, opts: BashWatchdogOpt
     }
     const part = parts.find((p) => p.sessionId === sessionId && p.partId === partId)
     if (!part) return
+    // 승인 대기는 사용자의 결정을 기다리는 정상 상태다 — bash 고착으로 끊지 않는다.
+    if (deps.hasPendingPermission?.(sessionId)) {
+      deps.logInfo(`[bash-watchdog] deadline deferred (permission pending) session=${sessionId} part=${partId}`)
+      schedule(sessionId, partId, 5 * 60_000)
+      return
+    }
     const retryKey = `${sessionId}:${partId}`
     const attempt = bashRetryAttempts.get(retryKey) ?? 0
     bashRetryAttempts.set(retryKey, attempt + 1)
@@ -325,6 +333,7 @@ export function startBashWatchdog(db: Database): void {
           sweepAbortTracked(sid)
         } catch {}
       },
+      hasPendingPermission: (sid) => (getSessionStatusRow(db, sid)?.pendingPermissions ?? 0) > 0,
       abortOpencodeSession: async (sid) => {
         const base = opencodeServerManager.getUrl()
         await fetch(`${base}/session/${encodeURIComponent(sid)}/abort`, {
