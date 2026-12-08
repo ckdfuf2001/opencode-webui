@@ -19,19 +19,34 @@ export function NavigationPanel({ open, onClose, onNewRepo, docked = false }: Na
   }, [open, onClose])
   if (!open) return null
 
+  const body = (
+    <>
+      <div className="flex items-center justify-between px-3 py-3 border-b border-border flex-shrink-0">
+        <h2 className="text-sm font-semibold">Workspace</h2>
+        <Button variant="ghost" size="icon" onClick={onClose} className="h-8 w-8">
+          <X className="w-4 h-4" />
+        </Button>
+      </div>
+      <div className="flex-1 overflow-y-auto">
+        <NavigationTree onNavigate={onClose} onNewRepo={onNewRepo} />
+      </div>
+    </>
+  )
+
   if (docked) {
     return (
-      <aside className="flex h-full w-[320px] shrink-0 flex-col border-r border-border bg-background">
-        <div className="flex items-center justify-between px-3 py-3 border-b border-border flex-shrink-0">
-          <h2 className="text-sm font-semibold">Workspace</h2>
-          <Button variant="ghost" size="icon" onClick={onClose} className="h-8 w-8">
-            <X className="w-4 h-4" />
-          </Button>
+      <>
+        {/* 데스크톱은 레이아웃에 붙는 도크, 모바일은 기존 전체 화면 워크리스트 오버레이 */}
+        <aside className="hidden h-full w-[320px] shrink-0 flex-col border-r border-border bg-background sm:flex">
+          {body}
+        </aside>
+        <div className="fixed inset-0 z-40 sm:hidden">
+          <div className="absolute inset-0 bg-black/30" onClick={onClose} />
+          <div className="absolute inset-y-0 left-0 flex w-full max-w-[85vw] flex-col bg-background border-r border-border shadow-2xl">
+            {body}
+          </div>
         </div>
-        <div className="flex-1 overflow-y-auto">
-          <NavigationTree onNavigate={onClose} onNewRepo={onNewRepo} />
-        </div>
-      </aside>
+      </>
     )
   }
 
