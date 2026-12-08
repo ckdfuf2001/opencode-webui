@@ -24,7 +24,7 @@ export function Repos() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-background via-background to-background">
+    <div className="h-screen overflow-hidden bg-gradient-to-br from-background via-background to-background flex flex-col">
       <Header
         title="OpenCode"
         onMenuClick={() => setNavOpen(true)}
@@ -72,8 +72,15 @@ export function Repos() {
           </div>
         }
       />
-      <div className="container mx-auto sm:p-2 p-4">
-        <RepoList onAddRepo={() => setAddRepoOpen(true)} />
+      <div className="flex min-h-0 flex-1">
+        {navOpen && (
+          <NavigationPanel docked open onClose={() => setNavOpen(false)} onNewRepo={() => setAddRepoOpen(true)} />
+        )}
+        <div className="min-w-0 flex-1 overflow-y-auto">
+          <div className="container mx-auto sm:p-2 p-4">
+            <RepoList onAddRepo={() => setAddRepoOpen(true)} />
+          </div>
+        </div>
       </div>
       <AddRepoDialog open={addRepoOpen} onOpenChange={setAddRepoOpen} />
       <CommandsPanel
@@ -88,7 +95,6 @@ export function Repos() {
         basePath=""
         repoName="Workspace Root"
       />
-      <NavigationPanel open={navOpen} onClose={() => setNavOpen(false)} onNewRepo={() => setAddRepoOpen(true)} />
       <PermissionRulesDialog open={permissionRulesOpen} onOpenChange={setPermissionRulesOpen} />
     </div>
   );

@@ -212,6 +212,11 @@ export function RepoDetail() {
         </div>
       </div>
 
+      <div className="flex min-h-0 flex-1">
+      {navOpen && (
+        <NavigationPanel docked open onClose={() => setNavOpen(false)} onNewRepo={() => setAddRepoOpen(true)} />
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div ref={splitContainerRef} className="flex-1 overflow-hidden flex relative">
         <div className="flex-1 overflow-hidden min-w-0">
           {opcodeUrl && repoDirectory && (
@@ -244,6 +249,8 @@ export function RepoDetail() {
             onFileSelect={(f) => setExplorerSelectedPath(f.path)}
           />
         )}
+      </div>
+      </div>
       </div>
 
       <CommandsPanel
@@ -288,7 +295,6 @@ export function RepoDetail() {
           initialSelectedFile={explorerSelectedPath}
           onFileSelect={(f) => setExplorerSelectedPath(f.path)}
         />
-      <NavigationPanel open={navOpen} onClose={() => setNavOpen(false)} onNewRepo={() => setAddRepoOpen(true)} />
       <AddRepoDialog open={addRepoOpen} onOpenChange={setAddRepoOpen} />
       <PermissionRulesDialog open={permissionRulesOpen} onOpenChange={setPermissionRulesOpen} repoId={repoId} />
     </div>
