@@ -5,6 +5,7 @@ import type { SessionStatusEntry } from '@/api/session-status'
 import { useSettings } from './useSettings'
 import { playCompletionTick } from '@/lib/sounds'
 import { sendPushNotification, shouldPlaySound, shouldPush } from '@/lib/notifications'
+import { claimOnce, shouldRingForTurnEnd } from '@/lib/notifyDedupe'
 
 export type ServerEventName =
   | 'snapshot'
@@ -69,7 +70,10 @@ async function notifyCompletion(
   const statuses = queryClient.getQueryData<SessionStatusEntry[]>(STATUS_KEY)
   const repoId = statuses?.find((s) => s.sessionId === sessionId)?.repoId ?? undefined
   const isCancel = result === 'aborted' || result === 'error'
-  if (shouldPlaySound(sessionId, isCancel, prefs, repoId)) void playCompletionTick()
+  // 완료가 아닌 턴(오류 등)은 소리를 내지 않는다. 취소음은 설정을 따른다.
+  if (shouldRingForTurnEnd(result, prefs) && shouldPlaySound(sessionId, isCancel, prefs, repoId)) {
+    void playCompletionTick()
+  }
   if (!shouldPush(sessionId, prefs, repoId)) return
   const title = isCancel ? '응답이 취소되었습니다' : '응답이 완료되었습니다'
   const body = `세션 ${sessionId.slice(0, 8)}`
@@ -208,6 +212,12 @@ export function useServerEvents(): void {
         arm()
         const data = payloadOf(e)
         applyServerEvent(queryClient, name, data)
+        const isNotify = name === 'session.turn-end' || name === 'permission.asked' || name === 'question.asked'
+        // 여러 탭이 열려 있어도 같은 이벤트는 한 탭만 소리/푸시를 낸다.
+        if (isNotify && typeof window !== 'undefined') {
+          const key = `webui-notify:${name}:${JSON.stringify(data)}`
+          if (!claimOnce(window.localStorage, key)) return
+        }
         if (name === 'session.turn-end' && typeof data.sessionId === 'string') {
           void notifyCompletion(queryClient, preferences ?? {}, data.sessionId, String(data.result ?? 'completed'))
         }

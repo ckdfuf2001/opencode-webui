@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest'
+import { claimOnce, shouldRingForTurnEnd } from '../src/lib/notifyDedupe'
+
+function fakeStorage() {
+  const map = new Map<string, string>()
+  return {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, v) },
+    removeItem: (k: string) => { map.delete(k) },
+  }
+}
+
+describe('알림 중복·조건', () => {
+  it('완료만 소리를 울리고 오류는 울리지 않는다', () => {
+    expect(shouldRingForTurnEnd('completed', {})).toBe(true)
+    expect(shouldRingForTurnEnd('error', {})).toBe(false)
+  })
+
+  it('취소는 설정이 꺼져 있으면 울리지 않는다', () => {
+    expect(shouldRingForTurnEnd('aborted', { completionSoundOnCancel: false })).toBe(false)
+    expect(shouldRingForTurnEnd('aborted', { completionSoundOnCancel: true })).toBe(true)
+  })
+
+  it('같은 이벤트는 한 탭만 처리한다', () => {
+    const s = fakeStorage()
+    expect(claimOnce(s, 'evt-1', 1000, 60_000)).toBe(true)
+    expect(claimOnce(s, 'evt-1', 1100, 60_000)).toBe(false)
+    expect(claimOnce(s, 'evt-1', 70_000, 60_000)).toBe(true)
+  })
+})

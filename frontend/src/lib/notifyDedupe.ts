@@ -1,0 +1,36 @@
+/** 완료 알림 소리를 울릴지: 완료는 항상, 취소는 설정, 오류는 울리지 않는다. */
+export function shouldRingForTurnEnd(
+  result: string,
+  prefs: { completionSoundOnCancel?: boolean },
+): boolean {
+  if (result === 'completed') return true
+  if (result === 'aborted') return prefs.completionSoundOnCancel !== false
+  return false
+}
+
+type StorageLike = {
+  getItem(key: string): string | null
+  setItem(key: string, value: string): void
+  removeItem(key: string): void
+}
+
+/** 여러 탭이 같은 이벤트에 동시에 알림을 내지 않도록 첫 탭만 통과시킨다. */
+export function claimOnce(
+  storage: StorageLike,
+  key: string,
+  now: number = Date.now(),
+  ttlMs: number = 60_000,
+): boolean {
+  try {
+    const raw = storage.getItem(key)
+    if (raw != null) {
+      const at = Number(raw)
+      if (Number.isFinite(at) && now - at < ttlMs) return false
+    }
+    storage.setItem(key, String(now))
+    return true
+  } catch {
+    // 저장소 접근 불가(프라이빗 모드 등)면 중복 억제 없이 동작한다.
+    return true
+  }
+}
