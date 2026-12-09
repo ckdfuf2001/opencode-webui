@@ -38,7 +38,7 @@ const useQuestionStore = create<QuestionStore>()((): QuestionStore => ({
 
 let storeSubscriptionStarted = false
 
-/** ?��? dismiss 직후 ?�링??미처�??�청???�살??깜빡?�는 것을 막는 가?? */
+/** 같은 dismiss 직후 폴링이 미처 반영되지 않아 다시 살아나는 깜빡임을 막는 가드 */
 const RECENTLY_DISMISSED_MS = 12_000
 const recentlyDismissed = new Map<string, number>()
 
@@ -168,7 +168,7 @@ export function useQuestionRequests(sessionID?: string, relatedSessionIDs?: stri
     useQuestionStore.setState((state) => ({
       questions: state.questions.filter(q => q.id !== requestID),
     }))
-    // 방패 배�? 카운???�션 ?�태 DB ?�링)??즉시 갱신 ???�음 ?�링(2s)까�? 기다리�? ?�음
+    // 방패 배지 카운트(세션 상태 DB 폴링)를 즉시 갱신 — 다음 폴링(2s)까지 기다리지 않음
     queryClient.invalidateQueries({ queryKey: ['session-status-db'] })
   }, [queryClient])
 

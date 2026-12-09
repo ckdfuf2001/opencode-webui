@@ -39,7 +39,7 @@ const usePermissionStore = create<PermissionStore>()((): PermissionStore => ({
 
 let storeSubscriptionStarted = false
 
-/** ?��? dismiss 직후 ?�링??미처�??�청???�살??깜빡?�는 것을 막는 가?? */
+/** 같은 dismiss 직후 폴링이 미처 반영되지 않아 다시 살아나는 깜빡임을 막는 가드 */
 const RECENTLY_DISMISSED_MS = 12_000
 const recentlyDismissed = new Map<string, number>()
 

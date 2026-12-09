@@ -102,20 +102,36 @@ if exist "bin\tesseract\tesseract.exe" (
 
 REM Git LFS (needed to check out the vendored bin/opencode.exe and bin/agent-browser from the repo)
 where git-lfs >nul 2>nul
-if %errorlevel%==0 (
-  echo   [+] Git LFS is installed
-) else (
-  echo   [x] Git LFS is NOT installed.
-  echo       Install it from: https://git-lfs.com
-  echo       Then run: git lfs install ^&^& git lfs pull
-  exit /b 1
+if %errorlevel%==0 goto :lfs_ok
+git lfs version >nul 2>nul
+if %errorlevel%==0 goto :lfs_ok
+echo   [x] Git LFS is NOT installed.
+echo       Install it from: https://git-lfs.com
+echo       Then run: git lfs install ^&^& git lfs pull
+exit /b 1
+:lfs_ok
+echo   [+] Git LFS is installed
+git lfs install >nul 2>nul
+
+REM Fresh clone/pull leaves LFS pointers until the objects are fetched.
+if exist "bin\opencode.exe" (
+  findstr /m "git-lfs.github.com/spec/v1" "bin\opencode.exe" >nul 2>nul
+  if not errorlevel 1 (
+    echo   [.] Vendored binaries are Git LFS pointers - running git lfs pull...
+    git lfs pull
+    if errorlevel 1 (
+      echo   [x] git lfs pull failed. Check the network and retry:
+      echo       git lfs install ^&^& git lfs pull
+      exit /b 1
+    )
+  )
 )
 
 REM Verify the vendored binaries are real files, not LFS pointers left by a clone without git lfs pull
 if exist "bin\opencode.exe" (
   findstr /m "git-lfs.github.com/spec/v1" "bin\opencode.exe" >nul 2>nul
   if not errorlevel 1 (
-    echo   [x] Vendored binaries are Git LFS pointers; run: git lfs install ^&^& git lfs pull
+    echo   [x] Vendored binaries are still Git LFS pointers; run: git lfs install ^&^& git lfs pull
     exit /b 1
   )
 )

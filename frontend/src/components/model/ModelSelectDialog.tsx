@@ -378,7 +378,8 @@ export function ModelSelectDialog({
   // F1-1: 사용 중이거나 기본값인 모델이 없어졌으면 맨 위에 경고.
   // 제공 중지 행에 있거나 목록에 없으면 경고 (resolveUsableModel과 같은 판정 기준).
   const missingCurrent = (() => {
-    if (!currentModel) return null
+    // 목록 로딩 중·로딩 실패(빈 목록)에는 "없어진 모델"로 오판하지 않는다.
+    if (loading || providers.length === 0 || !currentModel) return null
     const slash = currentModel.indexOf("/")
     if (slash > 0) {
       const removedIds = removedByProvider.get(currentModel.slice(0, slash)) ?? []

@@ -72,6 +72,20 @@ else
   echo "  [x] Git LFS is NOT installed. Install it from: https://git-lfs.com (then run: git lfs install && git lfs pull)"
   exit 1
 fi
+git lfs install >/dev/null 2>&1 || true
+
+# Fresh clone/pull leaves LFS pointers until the objects are fetched.
+if [ -f "bin/opencode.exe" ] && grep -aq "git-lfs.github.com/spec/v1" "bin/opencode.exe"; then
+  echo "  [.] Vendored binaries are Git LFS pointers - running git lfs pull..."
+  if ! git lfs pull; then
+    echo "  [x] git lfs pull failed. Check the network and retry: git lfs install && git lfs pull"
+    exit 1
+  fi
+fi
+if [ -f "bin/opencode.exe" ] && grep -aq "git-lfs.github.com/spec/v1" "bin/opencode.exe"; then
+  echo "  [x] Vendored binaries are still Git LFS pointers; run: git lfs install && git lfs pull"
+  exit 1
+fi
 
 WORKSPACE_PATH="./workspace"
 
