@@ -2,3 +2,5 @@
 bin/opencode/opencode.exe filter=lfs diff=lfs merge=lfs -text
 bin/opencode.exe filter=lfs diff=lfs merge=lfs -text
 bin/tesseract/** filter=lfs diff=lfs merge=lfs -text
+# Patch content is hashed by pnpm - keep identical bytes on every platform.
+patches/** text eol=lf
