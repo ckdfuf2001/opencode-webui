@@ -49,13 +49,24 @@ timeout /t 1 /nobreak >nul
 curl -sf -m 3 "http://127.0.0.1:%PORT%/api/health" >nul 2>&1
 if errorlevel 1 goto :wait_health_retry
 echo [DEV START] backend healthy - http://127.0.0.1:%PORT%
-curl -sf -m 3 "http://127.0.0.1:5173/" >nul 2>&1
-if errorlevel 1 goto :frontend_not_ready
-echo [DEV START] open http://127.0.0.1:5173
+set "FRONT_WAIT=0"
+:wait_frontend
+curl -sf -m 2 "http://127.0.0.1:5173/" >nul 2>&1
+if errorlevel 1 goto :frontend_retry
+goto :frontend_ok
+:frontend_retry
+set /a FRONT_WAIT+=1
+if %FRONT_WAIT% GEQ 30 goto :frontend_not_ready
+timeout /t 1 /nobreak >nul
+goto :wait_frontend
+:frontend_ok
+echo [DEV START] frontend ready - http://127.0.0.1:5173
 goto :health_ok
 :frontend_not_ready
 echo [DEV START] frontend (5173) not ready yet - check logs\dev.log
 :health_ok
+echo [DEV START] ports: webui=http://127.0.0.1:%PORT% frontend=http://127.0.0.1:5173 >> "logs\dev.log"
+echo [DEV START] ports: webui http://127.0.0.1:%PORT% / frontend http://127.0.0.1:5173
 echo [DEV START] logs: logs\dev.log / logs\dev.err.log / pid logs\dev.pid
 exit /b 0
 :wait_health_retry

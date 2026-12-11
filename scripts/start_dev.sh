@@ -24,11 +24,18 @@ for i in {1..30}; do
   sleep 1
   if curl -sf -m 3 "http://127.0.0.1:${PORT_VALUE}/api/health" >/dev/null 2>&1; then
     echo "[DEV START] backend healthy - http://127.0.0.1:${PORT_VALUE}"
-    if curl -sf -m 3 "http://127.0.0.1:5173/" >/dev/null 2>&1; then
-      echo "[DEV START] open http://127.0.0.1:5173"
+    FRONT_OK=0
+    for j in {1..30}; do
+      if curl -sf -m 2 "http://127.0.0.1:5173/" >/dev/null 2>&1; then FRONT_OK=1; break; fi
+      sleep 1
+    done
+    if [ "$FRONT_OK" = 1 ]; then
+      echo "[DEV START] frontend ready - http://127.0.0.1:5173"
     else
       echo "[DEV START] frontend (5173) not ready yet - check logs/dev.log"
     fi
+    echo "[DEV START] ports: webui=http://127.0.0.1:${PORT_VALUE} frontend=http://127.0.0.1:5173" >> logs/dev.log
+    echo "[DEV START] ports: webui http://127.0.0.1:${PORT_VALUE} / frontend http://127.0.0.1:5173"
     exit 0
   fi
 done

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   Dialog,
   DialogContent,
@@ -269,6 +269,22 @@ export function ModelSelectDialog({
       .sort((a, b) => (a.bestRank ?? 999) - (b.bestRank ?? 999))
       .map(({ provider, filteredModels }) => ({ ...provider, models: filteredModels }));
 
+  // 다이얼로그를 열면 현재 모델 행이 보이도록 한 번만 스크롤한다.
+  // 검색/필터 후에는 사용자가 목록을 조작 중이므로 다시 끌어오지 않는다.
+  const selectedModelRef = useRef<HTMLDivElement | null>(null);
+  const didAutoScrollRef = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      didAutoScrollRef.current = false;
+      return;
+    }
+    if (didAutoScrollRef.current || loading) return;
+    const el = selectedModelRef.current;
+    if (!el) return;
+    didAutoScrollRef.current = true;
+    requestAnimationFrame(() => el.scrollIntoView({ block: "center" }));
+  }, [open, loading, currentModel, filteredProviders]);
+
   // 경고 없이 바로 전환한다. 크로스모델 오염은 전송 경로의 pre-send strip이
   // 자동으로 정리하므로, 전환 시점에 사용자를 붙잡지 않는다.
   const handleModelSelect = async (providerId: string, modelId: string) => {
@@ -502,6 +518,7 @@ export function ModelSelectDialog({
                         return (
                           <div
                             key={model.id}
+                            ref={isSelected ? selectedModelRef : undefined}
                             className={`p-3 rounded-lg border cursor-pointer transition-colors ${
                               isSelected
                                 ? "bg-blue-600/20 border-blue-500"
