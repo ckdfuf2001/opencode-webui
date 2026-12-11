@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
-import { convertToPdf, extractDocumentText, editDocument, extractAttachment } from '../services/doc-converter'
+import { convertToPdf, extractDocumentText, editDocument, extractAttachment, officeOp, listOfficeOps } from '../services/doc-converter'
 import { lockInfo, markAiBlocked } from '../services/collab-rooms'
 
 const EDIT_OPERATIONS_SCHEMA = z.object({
@@ -17,6 +17,15 @@ const EDIT_OPERATIONS_SCHEMA = z.object({
     )
     .min(1),
 })
+
+const OFFICE_OP_SCHEMA = z.object({
+  path: z.string().min(1),
+  op: z.string().min(1).max(128),
+  params: z.record(z.string(), z.unknown()).optional(),
+  force: z.boolean().optional(),
+})
+
+const READ_ONLY_OFFICE_OP = /(^|_)(get|list|info|outline|values)(_|$)/
 
 export function createPreviewRoutes() {
   const app = new Hono()
@@ -43,6 +52,39 @@ export function createPreviewRoutes() {
       return c.json(result)
     } catch (error: any) {
       return c.json({ error: error.message || 'Edit failed' }, error.statusCode || 500)
+    }
+  })
+
+  app.get('/office/ops', async (c) => {
+    try {
+      return c.json({ ops: await listOfficeOps() })
+    } catch (error: any) {
+      return c.json({ error: error.message || 'Failed to list office ops' }, error.statusCode || 500)
+    }
+  })
+
+  app.post('/office', async (c) => {
+    let parsed: z.infer<typeof OFFICE_OP_SCHEMA>
+    try {
+      parsed = OFFICE_OP_SCHEMA.parse(await c.req.json())
+    } catch (error: any) {
+      return c.json({ error: 'Invalid request body', details: error?.issues || [] }, 400)
+    }
+    try {
+      const readOnly = READ_ONLY_OFFICE_OP.test(parsed.op)
+      if (!readOnly && !parsed.force) {
+        const lock = await lockInfo(parsed.path)
+        if (lock.active) {
+          if (lock.roomId) markAiBlocked(lock.roomId)
+          return c.json(
+            { error: '사용자가 공동편집 중입니다. 편집을 마친 뒤 다시 요청하세요', roomId: lock.roomId },
+            409,
+          )
+        }
+      }
+      return c.json(await officeOp(parsed.path, parsed.op, parsed.params ?? {}))
+    } catch (error: any) {
+      return c.json({ error: error.message || 'Office operation failed' }, error.statusCode || 500)
     }
   })
 

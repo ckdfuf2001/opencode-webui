@@ -660,7 +660,7 @@ export function ModelSelectDialog({
             {sessionId && !forDefault ? (
               <>
                 <p className="text-sm text-zinc-400">
-                  Session model: <span className="text-white font-medium">{sessionModelKey || "— (uses default)"}</span>
+                  Session model: <span className="text-white font-medium">{currentModel || "— (uses default)"}</span>
                 </p>
                 <p className="text-sm text-zinc-400">
                   Default model: <span className="text-zinc-300 font-medium">{preferences?.defaultModel || "—"}</span>

@@ -38,10 +38,41 @@ describe('doc-reader install root env', () => {
           env: { OPCODE_WEBUI_BACKEND: 'http://127.0.0.1:5001' },
         },
       },
-    }) as { mcp: Record<string, { env?: Record<string, string> }> }
+    }) as { mcp: Record<string, { env?: Record<string, string>; timeout?: number }> }
     expect(merged.mcp['doc-reader']?.env?.OPCODE_WEBUI_ROOT).toBe(process.cwd())
     // 기존 키는 유지된다
     expect(merged.mcp['doc-reader']?.env?.OPCODE_WEBUI_BACKEND).toBe('http://127.0.0.1:5001')
+    // MCP 타임아웃 기본값도 기존 설치에 채워진다
+    expect(merged.mcp['doc-reader']?.timeout).toBe(120_000)
+  })
+
+  it('keeps a larger user timeout on merge', () => {
+    const merged = mergeDefaultMcpEntries({
+      mcp: {
+        'doc-reader': {
+          type: 'local',
+          command: ['python', 'vendor/office-mcp/server.py'],
+          timeout: 900_000,
+        },
+      },
+    }) as { mcp: Record<string, { timeout?: number }> }
+    expect(merged.mcp['doc-reader']?.timeout).toBe(900_000)
+  })
+})
+
+describe('collab MCP entry', () => {
+  it('is a remote entry pointing at the built-in collab MCP endpoint', () => {
+    const entries = defaultMcpEntries() as Record<string, { type?: string; url?: string; timeout?: number }>
+    expect(entries.collab?.type).toBe('remote')
+    expect(entries.collab?.url).toContain('/api/mcp/collab')
+    expect(entries.collab?.timeout).toBe(30_000)
+  })
+  it('repairs the url and backfills timeout on merge', () => {
+    const merged = mergeDefaultMcpEntries({
+      mcp: { collab: { type: 'remote', url: 'http://127.0.0.1:5001/api/mcp/collab' } },
+    }) as { mcp: Record<string, { url?: string; timeout?: number }> }
+    expect(merged.mcp.collab?.url).toContain('/api/mcp/collab')
+    expect(merged.mcp.collab?.timeout).toBe(30_000)
   })
 })
 

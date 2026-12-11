@@ -9,6 +9,13 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urlparse
 
+try:
+    from office_ops import list_ops as _office_list_ops
+    from office_ops import run_office_op as _run_office_op
+except Exception:
+    _office_list_ops = None
+    _run_office_op = None
+
 CACHE_DIR = os.path.join(tempfile.gettempdir(), "opencode-doc-conv")
 os.makedirs(CACHE_DIR, exist_ok=True)
 
@@ -1554,6 +1561,11 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/health":
             self._json(200, {"ok": True})
+        elif parsed.path == "/office/ops":
+            if _office_list_ops is None:
+                self._json(503, {"error": "office ops unavailable"})
+                return
+            self._json(200, {"ok": True, "ops": _office_list_ops()})
         else:
             self._json(404, {"error": "Not found"})
 
@@ -1574,6 +1586,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/edit":
             self._handle_edit()
+            return
+        if parsed.path == "/office":
+            self._handle_office()
             return
         if parsed.path != "/convert":
             self._json(404, {"error": "Not found"})
@@ -1753,6 +1768,32 @@ class Handler(BaseHTTPRequestHandler):
                 return
             results = edit_document(source_path, operations)
             self._json(200, {"edited": True, "fileName": os.path.basename(source_path), "results": results})
+        except Exception as exc:
+            self._json(500, {"error": str(exc)})
+
+    def _handle_office(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(length) or b"{}")
+            source_path = payload.get("path")
+            op = payload.get("op")
+            params = payload.get("params") or {}
+            if not source_path or not isinstance(op, str) or not op:
+                self._json(400, {"error": "Invalid path or op"})
+                return
+            if _run_office_op is None:
+                self._json(503, {"error": "office ops unavailable"})
+                return
+            if not isinstance(params, dict):
+                self._json(400, {"error": "params must be an object"})
+                return
+            source_path = os.path.abspath(source_path)
+            result = _run_office_op(source_path, op, params)
+            self._json(200, {"ok": True, **result})
+        except FileNotFoundError as exc:
+            self._json(404, {"error": f"File not found: {exc}"})
+        except (ValueError, IndexError, KeyError) as exc:
+            self._json(400, {"error": str(exc)})
         except Exception as exc:
             self._json(500, {"error": str(exc)})
 

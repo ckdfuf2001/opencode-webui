@@ -20,12 +20,12 @@ echo "[DEV START] pid $PID logs: logs/dev.log / logs/dev.err.log / pid logs/dev.
 # Check the .env PORT only - 5002 may be another (portable) instance, not this dev server.
 ENV_PORT=$(sed -n 's/^[[:space:]]*PORT[[:space:]]*=[[:space:]]*//p' .env 2>/dev/null | tail -1 | tr -d '\r"')
 PORT_VALUE=${ENV_PORT:-5001}
-for i in {1..30}; do
+for i in {1..90}; do
   sleep 1
   if curl -sf -m 3 "http://127.0.0.1:${PORT_VALUE}/api/health" >/dev/null 2>&1; then
     echo "[DEV START] backend healthy - http://127.0.0.1:${PORT_VALUE}"
     FRONT_OK=0
-    for j in {1..30}; do
+    for j in {1..60}; do
       if curl -sf -m 2 "http://127.0.0.1:5173/" >/dev/null 2>&1; then FRONT_OK=1; break; fi
       sleep 1
     done

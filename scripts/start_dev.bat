@@ -45,7 +45,7 @@ REM as "healthy" while this dev backend is still dead (missing deps, port confli
 if not defined PORT set "PORT=5001"
 set "HEALTH_WAIT=0"
 :wait_health
-timeout /t 1 /nobreak >nul
+ping -n 2 127.0.0.1 >nul
 curl -sf -m 3 "http://127.0.0.1:%PORT%/api/health" >nul 2>&1
 if errorlevel 1 goto :wait_health_retry
 echo [DEV START] backend healthy - http://127.0.0.1:%PORT%
@@ -56,8 +56,8 @@ if errorlevel 1 goto :frontend_retry
 goto :frontend_ok
 :frontend_retry
 set /a FRONT_WAIT+=1
-if %FRONT_WAIT% GEQ 30 goto :frontend_not_ready
-timeout /t 1 /nobreak >nul
+if %FRONT_WAIT% GEQ 60 goto :frontend_not_ready
+ping -n 2 127.0.0.1 >nul
 goto :wait_frontend
 :frontend_ok
 echo [DEV START] frontend ready - http://127.0.0.1:5173
@@ -71,7 +71,7 @@ echo [DEV START] logs: logs\dev.log / logs\dev.err.log / pid logs\dev.pid
 exit /b 0
 :wait_health_retry
 set /a HEALTH_WAIT+=1
-if %HEALTH_WAIT% LSS 30 goto :wait_health
+if %HEALTH_WAIT% LSS 90 goto :wait_health
 echo [DEV START] backend NOT healthy on http://127.0.0.1:%PORT% - check logs\dev.log
 echo [DEV START] NOTE: http://127.0.0.1:5002 may be another running instance (portable), not this dev server.
 if exist "logs\dev.pid" type "logs\dev.pid"

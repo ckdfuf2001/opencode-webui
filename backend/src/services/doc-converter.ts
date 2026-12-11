@@ -146,7 +146,7 @@ export type ExtractedMessage = {
 export async function extractDocumentText(
   userPath: string,
   refresh = false
-): Promise<{ text: string; fileName: string; msg?: ExtractedMessage; ocr?: { text: string; boxes: Array<{ text: string; left: number; top: number; width: number; height: number; conf: number }> } }> {
+): Promise<{ text: string; fileName: string; msg?: ExtractedMessage; ocr?: { text: string; lang?: string; boxes: Array<{ text: string; left: number; top: number; width: number; height: number; conf: number }> } }> {
   // 채팅 상대경로(aaa/chat_uploads/..., chat_uploads/...)·MCP workspace형 절대경로까지 해석
   let resolved = await resolveWorkspaceFile(userPath)
 
@@ -184,6 +184,48 @@ export async function extractDocumentText(
   }
 
   return { text: body.text, fileName: body.fileName || path.basename(resolved), msg: body.msg, ocr: body.ocr }
+}
+
+export interface OfficeOpSpec {
+  name: string
+  description: string
+  readOnly: boolean
+}
+
+export async function listOfficeOps(): Promise<OfficeOpSpec[]> {
+  const ready = await ensureConverter()
+  if (!ready) {
+    throw { message: 'Document conversion service is unavailable', statusCode: 503 }
+  }
+  const res = await fetch(`${CONVERTER_BASE}/office/ops`)
+  const body = (await res.json().catch(() => null)) as { ops?: OfficeOpSpec[] } | null
+  if (!res.ok || !Array.isArray(body?.ops)) {
+    throw { message: 'Failed to list office ops', statusCode: 500 }
+  }
+  return body.ops
+}
+
+export async function officeOp(
+  userPath: string,
+  op: string,
+  params: Record<string, unknown> = {},
+): Promise<unknown> {
+  const resolved = await resolveWorkspaceFile(userPath)
+  const ready = await ensureConverter()
+  if (!ready) {
+    throw { message: 'Document conversion service is unavailable', statusCode: 503 }
+  }
+  const { status, body } = await fetchJson(`${CONVERTER_BASE}/office`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: resolved, op, params }),
+  })
+  if (status !== 200 || body?.ok !== true) {
+    const message = body?.error || 'Office operation failed'
+    logger.error(`Office op ${op} failed for ${userPath}: ${message}`)
+    throw { message, statusCode: status === 200 ? 500 : status }
+  }
+  return body.result
 }
 
 export async function editDocument(

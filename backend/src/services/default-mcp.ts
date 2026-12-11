@@ -23,6 +23,9 @@ function buildDocReaderMcp(): Record<string, unknown> {
       type: 'local',
       enabled: true,
       command: [reader.command, ...reader.args],
+      // PyInstaller onefile 기동과 OCR/COM 장시간 작업을 기다린다.
+      // 이 opencode 버전의 MCP timeout 은 숫자(ms) 하나다.
+      timeout: 120_000,
       env: {
         OPCODE_WEBUI_BACKEND: workspaceBackend,
         OPCODE_WEBUI_WORKSPACE: getWorkspacePath(),
@@ -36,6 +39,17 @@ function buildDocReaderMcp(): Record<string, unknown> {
         OFFICE_BRIDGE_HOST: '127.0.0.1',
         OFFICE_BRIDGE_PORT: '8766',
       },
+    },
+  }
+}
+
+function buildCollabMcp(): Record<string, unknown> {
+  return {
+    collab: {
+      type: 'remote',
+      enabled: true,
+      url: `${workspaceBackend}/api/mcp/collab`,
+      timeout: 30_000,
     },
   }
 }
@@ -745,7 +759,7 @@ function isAgentBrowserMcpChildRunning(namespace: string): boolean {
 }
 
 export function defaultMcpEntries(): Record<string, unknown> {
-  return { ...buildDocReaderMcp(), ...buildAgentBrowserMcp() }
+  return { ...buildDocReaderMcp(), ...buildAgentBrowserMcp(), ...buildCollabMcp() }
 }
 
 /**
@@ -829,6 +843,15 @@ export function mergeDefaultMcpEntries<T extends Record<string, unknown>>(conten
           changed = true
           logger.warn(`Repaired stale path env in MCP entry ${id}: ${stale.repaired.join(', ')}`)
         }
+        // 기존 설치에도 timeout 기본값을 채운다. 사용자가 더 큰 값을 뒀으면 유지.
+        const defaultTimeout = (entry as Record<string, unknown>).timeout
+        if (typeof defaultTimeout === 'number') {
+          const current = existing.timeout
+          if (typeof current !== 'number' || current < defaultTimeout) {
+            next.timeout = defaultTimeout
+            changed = true
+          }
+        }
         if (changed) {
           next.env = env
           mcp[id] = next
@@ -844,6 +867,32 @@ export function mergeDefaultMcpEntries<T extends Record<string, unknown>>(conten
       if (/playwright\/mcp/.test(joined)) {
         if (JSON.stringify(existingCommand) !== JSON.stringify(defaultCommand)) {
           mcp[id] = { ...existing, command: defaultCommand }
+          logger.info(`Repaired default MCP server entry: ${id}`)
+        }
+      }
+      continue
+    }
+    if (id === 'collab') {
+      const existingUrl = typeof existing.url === 'string' ? existing.url : ''
+      const isOurs = existing.type === 'remote' && (existingUrl === '' || existingUrl.includes('/api/mcp/collab'))
+      if (isOurs) {
+        const next: Record<string, unknown> = { ...existing }
+        let changed = false
+        const defaultUrl = (entry as Record<string, unknown>).url
+        if (existingUrl !== defaultUrl) {
+          next.url = defaultUrl
+          changed = true
+        }
+        const defaultTimeout = (entry as Record<string, unknown>).timeout
+        if (typeof defaultTimeout === 'number') {
+          const current = existing.timeout
+          if (typeof current !== 'number' || current < defaultTimeout) {
+            next.timeout = defaultTimeout
+            changed = true
+          }
+        }
+        if (changed) {
+          mcp[id] = next
           logger.info(`Repaired default MCP server entry: ${id}`)
         }
       }

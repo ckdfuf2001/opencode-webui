@@ -30,6 +30,7 @@ import { createSessionRepoRoutes } from './routes/session-repos'
 import { createChatQueueRoutes } from './routes/chat-queue'
 import { createCommandHooksRoutes } from './routes/command-hooks'
 import { createMcpRoutes } from './routes/mcp'
+import { createCollabMcpRoutes } from './routes/collab-mcp'
 import { createSystemRoutes } from './routes/system'
 import { createExposeRoutes, createPublicExposeRoutes } from './routes/expose'
 import { createHtmlViewRoutes } from './routes/html-view'
@@ -335,6 +336,7 @@ app.route('/api/search', createSearchRoutes(db))
   app.route('/api/chat-queue', createChatQueueRoutes())
   app.route('/api/command-hooks', createCommandHooksRoutes(db))
   app.route('/api/mcp', createMcpRoutes(db))
+  app.route('/api/mcp/collab', createCollabMcpRoutes())
   app.route('/api/system', createSystemRoutes(db))
   app.route('/api/expose', createExposeRoutes(db))
   app.route('/api/public', createPublicExposeRoutes(db))
