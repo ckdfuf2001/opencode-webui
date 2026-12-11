@@ -17,11 +17,20 @@ echo $PID > logs/dev.pid
 # Ensure log file is created and has content
 sleep 0.5
 echo "[DEV START] pid $PID logs: logs/dev.log / logs/dev.err.log / pid logs/dev.pid (unbuffered)"
+# Check the .env PORT only - 5002 may be another (portable) instance, not this dev server.
+ENV_PORT=$(sed -n 's/^[[:space:]]*PORT[[:space:]]*=[[:space:]]*//p' .env 2>/dev/null | tail -1 | tr -d '\r"')
+PORT_VALUE=${ENV_PORT:-5001}
 for i in {1..30}; do
   sleep 1
-  if curl -sf -m 3 "http://127.0.0.1:5002/api/health" >/dev/null 2>&1 || curl -sf -m 3 "http://127.0.0.1:5001/api/health" >/dev/null 2>&1; then
-    echo "[DEV START] healthy"
+  if curl -sf -m 3 "http://127.0.0.1:${PORT_VALUE}/api/health" >/dev/null 2>&1; then
+    echo "[DEV START] backend healthy - http://127.0.0.1:${PORT_VALUE}"
+    if curl -sf -m 3 "http://127.0.0.1:5173/" >/dev/null 2>&1; then
+      echo "[DEV START] open http://127.0.0.1:5173"
+    else
+      echo "[DEV START] frontend (5173) not ready yet - check logs/dev.log"
+    fi
     exit 0
   fi
 done
-echo "[DEV START] launched - health not confirmed yet; check logs/dev.log and logs/dev.pid ($PID)"
+echo "[DEV START] backend NOT healthy on http://127.0.0.1:${PORT_VALUE} - check logs/dev.log"
+echo "[DEV START] NOTE: http://127.0.0.1:5002 may be another running instance (portable), not this dev server."

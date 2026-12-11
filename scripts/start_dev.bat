@@ -39,25 +39,29 @@ powershell -NoProfile -Command "$cmd = 'pnpm dev < NUL 1^> logs\dev.log 2^> logs
 REM Also ensure logs are flushed and contain output
 powershell -NoProfile -Command "Start-Sleep -Milliseconds 500; if (Test-Path 'logs\dev.log') { Write-Host ('[DEV START] log size ' + (Get-Item 'logs\dev.log').Length + ' bytes') }"
 
-REM wait a bit and check health (extend to 30s, check both ports and longer timeout)
-REM NOTE: repo .env PORT=5001 first. 5002 is checked second because on machines
-REM with a system-wide PORT=5002 (or a second install) it reports the OTHER
-REM backend as healthy while ours is still starting.
-for /L %%i in (1,1,30) do (
-  timeout /t 1 /nobreak >nul
-  curl -sf -m 3 "http://127.0.0.1:5001/api/health" >nul 2>&1
-  if not errorlevel 1 (
-    echo [DEV START] healthy - http://127.0.0.1:5001
-    echo [DEV START] logs: logs\dev.log / logs\dev.err.log / pid logs\dev.pid
-    exit /b 0
-  )
-  curl -sf -m 3 "http://127.0.0.1:5002/api/health" >nul 2>&1
-  if not errorlevel 1 (
-    echo [DEV START] healthy - http://127.0.0.1:5002
-    echo [DEV START] logs: logs\dev.log / logs\dev.err.log / pid logs\dev.pid
-    exit /b 0
-  )
-)
-echo [DEV START] launched - health not confirmed yet; check logs\dev.log and logs\dev.pid
+REM wait and check health (30s) on the .env PORT only.
+REM 5002 is NOT a fallback: a portable/second instance on 5002 would be reported
+REM as "healthy" while this dev backend is still dead (missing deps, port conflict).
+if not defined PORT set "PORT=5001"
+set "HEALTH_WAIT=0"
+:wait_health
+timeout /t 1 /nobreak >nul
+curl -sf -m 3 "http://127.0.0.1:%PORT%/api/health" >nul 2>&1
+if errorlevel 1 goto :wait_health_retry
+echo [DEV START] backend healthy - http://127.0.0.1:%PORT%
+curl -sf -m 3 "http://127.0.0.1:5173/" >nul 2>&1
+if errorlevel 1 goto :frontend_not_ready
+echo [DEV START] open http://127.0.0.1:5173
+goto :health_ok
+:frontend_not_ready
+echo [DEV START] frontend (5173) not ready yet - check logs\dev.log
+:health_ok
+echo [DEV START] logs: logs\dev.log / logs\dev.err.log / pid logs\dev.pid
+exit /b 0
+:wait_health_retry
+set /a HEALTH_WAIT+=1
+if %HEALTH_WAIT% LSS 30 goto :wait_health
+echo [DEV START] backend NOT healthy on http://127.0.0.1:%PORT% - check logs\dev.log
+echo [DEV START] NOTE: http://127.0.0.1:5002 may be another running instance (portable), not this dev server.
 if exist "logs\dev.pid" type "logs\dev.pid"
 endlocal
