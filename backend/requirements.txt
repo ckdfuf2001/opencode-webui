@@ -10,3 +10,4 @@ fastmcp
 mcp>=1.2.0
 Pillow
 pytesseract
+PyMuPDF

@@ -10,9 +10,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, urlparse
 
 try:
+    from office_ops import configure_ppt_render as _configure_ppt_render
     from office_ops import list_ops as _office_list_ops
     from office_ops import run_office_op as _run_office_op
 except Exception:
+    _configure_ppt_render = None
     _office_list_ops = None
     _run_office_op = None
 
@@ -1788,6 +1790,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "params must be an object"})
                 return
             source_path = os.path.abspath(source_path)
+            if _configure_ppt_render is not None:
+                _configure_ppt_render(convert)
             result = _run_office_op(source_path, op, params)
             self._json(200, {"ok": True, **result})
         except FileNotFoundError as exc:

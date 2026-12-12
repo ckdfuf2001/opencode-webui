@@ -1038,6 +1038,35 @@ def ppt_add_media(path: str, params: dict[str, Any]) -> dict[str, Any]:
     return {"shape_id": shape.shape_id, "media": media}
 
 
+_PPT_RENDER: Callable[[str, bool], tuple[str, bool]] | None = None
+
+
+def configure_ppt_render(fn: Callable[[str, bool], tuple[str, bool]]) -> None:
+    global _PPT_RENDER
+    _PPT_RENDER = fn
+
+
+def ppt_export_slide(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    if _PPT_RENDER is None:
+        raise RuntimeError("slide rendering is not configured")
+    pdf_path, _ = _PPT_RENDER(path, bool(params.get("refresh")))
+    import fitz
+
+    document = fitz.open(pdf_path)
+    index = _int_param(params, "slide_index", 1) - 1
+    if index < 0 or index >= document.page_count:
+        document.close()
+        raise IndexError(f"slide index out of range: {index + 1}")
+    page = document[index]
+    scale = float(params.get("scale", 2.0))
+    pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale))
+    output = str(params.get("output_path") or (os.path.splitext(path)[0] + f"_slide{index + 1}.png"))
+    pixmap.save(output)
+    width, height = pixmap.width, pixmap.height
+    document.close()
+    return {"path": output, "width": width, "height": height}
+
+
 def ppt_apply_theme(path: str, params: dict[str, Any]) -> dict[str, Any]:
     import zipfile
 
@@ -1050,6 +1079,337 @@ def ppt_apply_theme(path: str, params: dict[str, Any]) -> dict[str, Any]:
     member = _theme_member(path)
     _rewrite_zip_member(path, member, lambda _old: data)
     return {"applied": source, "themePart": member}
+
+
+def _rewrite_presentation_xml(path: str, transform) -> None:
+    import re
+    from xml.etree import ElementTree
+
+    def apply(data: bytes) -> bytes:
+        for prefix, uri in re.findall(rb'xmlns:([A-Za-z0-9]+)="([^"]+)"', data):
+            try:
+                ElementTree.register_namespace(prefix.decode(), uri.decode())
+            except Exception:
+                pass
+        root = ElementTree.fromstring(data)
+        transform(root, ElementTree)
+        return ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
+
+    _rewrite_zip_member(path, "ppt/presentation.xml", apply)
+
+
+def _section_list(root, ET, create: bool):
+    p_ns = "http://schemas.openxmlformats.org/presentationml/2006/main"
+    p14_ns = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+    uri = "{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"
+    ext_lst = root.find(f"{{{p_ns}}}extLst")
+    if ext_lst is None:
+        if not create:
+            return None, p_ns, p14_ns
+        ext_lst = ET.SubElement(root, f"{{{p_ns}}}extLst")
+    for ext in ext_lst.findall(f"{{{p_ns}}}ext"):
+        if ext.get("uri") == uri:
+            section_lst = ext.find(f"{{{p14_ns}}}sectionLst")
+            if section_lst is None and create:
+                section_lst = ET.SubElement(ext, f"{{{p14_ns}}}sectionLst")
+            return section_lst, p_ns, p14_ns
+    if not create:
+        return None, p_ns, p14_ns
+    ext = ET.SubElement(ext_lst, f"{{{p_ns}}}ext")
+    ext.set("uri", uri)
+    section_lst = ET.SubElement(ext, f"{{{p14_ns}}}sectionLst")
+    return section_lst, p_ns, p14_ns
+
+
+def ppt_add_section(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    import uuid
+
+    name = str(params.get("name", "Section"))
+    wanted = params.get("slides")
+
+    def transform(root, ET) -> None:
+        p_ns = "http://schemas.openxmlformats.org/presentationml/2006/main"
+        p14_ns = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+        section_lst, _, _ = _section_list(root, ET, True)
+        main_ids = [el.get("id") for el in root.findall(f".//{{{p_ns}}}sldIdLst/{{{p_ns}}}sldId")]
+        used = {el.get("id") for sec in section_lst for el in sec.iter(f"{{{p14_ns}}}sldId")}
+        if isinstance(wanted, list) and wanted:
+            ids = [main_ids[int(i) - 1] for i in wanted if 1 <= int(i) <= len(main_ids)]
+        else:
+            ids = [sid for sid in main_ids if sid not in used]
+        if not ids:
+            raise ValueError("no slides left to put in a section")
+        section = ET.SubElement(section_lst, f"{{{p14_ns}}}section")
+        section.set("name", name)
+        section.set("id", "{" + str(uuid.uuid4()).upper() + "}")
+        id_lst = ET.SubElement(section, f"{{{p14_ns}}}sldIdLst")
+        for sid in ids:
+            ET.SubElement(id_lst, f"{{{p14_ns}}}sldId").set("id", sid)
+        order = {sid: i for i, sid in enumerate(main_ids)}
+        children = list(section_lst)
+        children.sort(key=lambda sec: min((order.get(el.get("id"), 10**9) for el in sec.iter(f"{{{p14_ns}}}sldId")), default=10**9))
+        for child in children:
+            section_lst.remove(child)
+        for child in children:
+            section_lst.append(child)
+
+    _rewrite_presentation_xml(path, transform)
+    return {"section": name, "slides": len(wanted) if isinstance(wanted, list) else "auto"}
+
+
+def ppt_delete_section(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    index = _int_param(params, "section_index", 1)
+
+    def transform(root, ET) -> None:
+        section_lst, _, _ = _section_list(root, ET, False)
+        if section_lst is None:
+            raise ValueError("presentation has no sections")
+        children = list(section_lst)
+        if index < 1 or index > len(children):
+            raise IndexError(f"section index out of range: {index}")
+        section_lst.remove(children[index - 1])
+
+    _rewrite_presentation_xml(path, transform)
+    return {"deleted": index}
+
+
+def _ppt_copy_shape_tree(source_slide, new_slide) -> int:
+    import copy
+    from pptx.oxml.ns import qn
+
+    rel_map: dict[str, str] = {}
+    for r_id, rel in source_slide.part.rels.items():
+        try:
+            if rel.is_external:
+                rel_map[r_id] = new_slide.part.rels.get_or_add_ext_rel(rel.reltype, rel.target_ref)
+            else:
+                rel_map[r_id] = new_slide.part.rels.get_or_add(rel.reltype, rel.target_part)
+        except Exception:
+            continue
+    new_tree = new_slide.shapes._spTree
+    for child in list(source_slide.shapes._spTree):
+        if child.tag in (qn("p:nvGrpSpPr"), qn("p:grpSpPr")):
+            continue
+        element = copy.deepcopy(child)
+        for node in element.iter():
+            for attr, value in list(node.attrib.items()):
+                if attr.startswith("{http://schemas.openxmlformats.org/officeDocument/2006/relationships}") and value in rel_map:
+                    node.set(attr, rel_map[value])
+        new_tree.append(element)
+    return len(rel_map)
+
+
+def ppt_duplicate_slide(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    import copy
+    from pptx.oxml.ns import qn
+
+    prs = _ppt_load(path)
+    index = _int_param(params, "slide_index", 1) - 1
+    slides = _ppt_slides(prs)
+    if index < 0 or index >= len(slides):
+        raise IndexError(f"slide index out of range: {index + 1}")
+    source = slides[index]
+    new_slide = prs.slides.add_slide(source.slide_layout)
+    for shape in list(new_slide.shapes):
+        shape._element.getparent().remove(shape._element)
+    _ppt_copy_shape_tree(source, new_slide)
+    for tag in ("transition", "timing"):
+        node = source._element.find(qn(f"p:{tag}"))
+        if node is not None:
+            new_slide._element.append(copy.deepcopy(node))
+    _ppt_move(prs, len(prs.slides) - 1, index + 1)
+    prs.save(path)
+    return {"source": index + 1, "index": index + 2, "slides": len(prs.slides)}
+
+
+def ppt_group_shapes(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    from lxml import etree
+    from pptx.oxml.ns import qn
+
+    refs = params.get("shape_ids") or params.get("shapes") or []
+    if len(refs) < 2:
+        raise ValueError("at least 2 shape_ids are required")
+    prs = _ppt_load(path)
+    slide = _ppt_slide(prs, params.get("slide_index", 1))
+    shapes = [_ppt_shape_ref(slide, ref) for ref in refs]
+    tree = slide.shapes._spTree
+    elements = [shape._element for shape in shapes]
+    position = min(list(tree).index(element) for element in elements)
+    left = min(int(shape.left) for shape in shapes)
+    top = min(int(shape.top) for shape in shapes)
+    right = max(int(shape.left) + int(shape.width) for shape in shapes)
+    bottom = max(int(shape.top) + int(shape.height) for shape in shapes)
+    max_id = max(shape.shape_id for shape in slide.shapes)
+    name = str(params.get("name", "Group"))
+    group = etree.Element(qn("p:grpSp"))
+    nv = etree.SubElement(group, qn("p:nvGrpSpPr"))
+    c_nv = etree.SubElement(nv, qn("p:cNvPr"))
+    c_nv.set("id", str(max_id + 1))
+    c_nv.set("name", name)
+    etree.SubElement(nv, qn("p:cNvGrpSpPr"))
+    etree.SubElement(nv, qn("p:nvPr"))
+    grp_pr = etree.SubElement(group, qn("p:grpSpPr"))
+    xfrm = etree.SubElement(grp_pr, qn("a:xfrm"))
+    for tag, x, y, cx, cy in (
+        ("a:off", left, top, None, None),
+        ("a:ext", None, None, right - left, bottom - top),
+        ("a:chOff", left, top, None, None),
+        ("a:chExt", None, None, right - left, bottom - top),
+    ):
+        node = etree.SubElement(xfrm, qn(tag))
+        if x is not None:
+            node.set("x", str(x))
+            node.set("y", str(y))
+        if cx is not None:
+            node.set("cx", str(cx))
+            node.set("cy", str(cy))
+    tree.insert(position, group)
+    for element in elements:
+        group.append(element)
+    prs.save(path)
+    return {"group_id": max_id + 1, "name": name, "shapes": len(elements)}
+
+
+def ppt_ungroup_shapes(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    from pptx.oxml.ns import qn
+
+    prs = _ppt_load(path)
+    slide = _ppt_slide(prs, params.get("slide_index", 1))
+    group = _ppt_shape_ref(slide, params.get("shape", params.get("shape_id")))
+    element = group._element
+    if element.tag != qn("p:grpSp"):
+        raise ValueError("shape is not a group")
+    grp_pr = element.find(qn("p:grpSpPr"))
+    xfrm = grp_pr.find(qn("a:xfrm")) if grp_pr is not None else None
+    if xfrm is None:
+        raise ValueError("group has no transform")
+    off = xfrm.find(qn("a:off"))
+    ext = xfrm.find(qn("a:ext"))
+    ch_off = xfrm.find(qn("a:chOff"))
+    ch_ext = xfrm.find(qn("a:chExt"))
+    ox, oy = int(off.get("x")), int(off.get("y"))
+    cx, cy = int(ext.get("cx")), int(ext.get("cy"))
+    chx, chy = int(ch_off.get("x")), int(ch_off.get("y"))
+    chcx, chcy = int(ch_ext.get("cx")), int(ch_ext.get("cy"))
+    sx = cx / chcx if chcx else 1
+    sy = cy / chcy if chcy else 1
+    parent = element.getparent()
+    position = list(parent).index(element)
+    children = [child for child in element if child.tag not in (qn("p:nvGrpSpPr"), qn("p:grpSpPr"))]
+    for child in children:
+        for xfrm_el in list(child.iter(qn("a:xfrm"))) + list(child.iter(qn("p:xfrm"))):
+            child_off = xfrm_el.find(qn("a:off"))
+            child_ext = xfrm_el.find(qn("a:ext"))
+            if child_off is not None:
+                child_off.set("x", str(int(ox + (int(child_off.get("x")) - chx) * sx)))
+                child_off.set("y", str(int(oy + (int(child_off.get("y")) - chy) * sy)))
+            if child_ext is not None:
+                child_ext.set("cx", str(int(int(child_ext.get("cx")) * sx)))
+                child_ext.set("cy", str(int(int(child_ext.get("cy")) * sy)))
+        parent.insert(position, child)
+        position += 1
+    parent.remove(element)
+    prs.save(path)
+    return {"ungrouped": len(children)}
+
+
+def _ppt_add_slide_number(shape, number: int) -> None:
+    import uuid
+    from lxml import etree
+    from pptx.oxml.ns import qn
+
+    frame = shape.text_frame
+    frame.clear()
+    paragraph = frame.paragraphs[0]
+    field = etree.SubElement(paragraph._p, qn("a:fld"))
+    field.set("id", "{" + str(uuid.uuid4()).upper() + "}")
+    field.set("type", "slidenum")
+    props = etree.SubElement(field, qn("a:rPr"))
+    props.set("lang", "en-US")
+    text = etree.SubElement(field, qn("a:t"))
+    text.text = str(number)
+
+
+def ppt_set_headers_footers(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    from datetime import datetime
+    from pptx.util import Pt
+
+    prs = _ppt_load(path)
+    targets = [_ppt_slide(prs, params["slide_index"])] if params.get("slide_index") is not None else _ppt_slides(prs)
+    changed = 0
+    for slide in targets:
+        index = _ppt_index(prs, slide)
+        placeholders = {ph.placeholder_format.idx: ph for ph in slide.placeholders}
+        if params.get("footer_text") is not None:
+            if 11 in placeholders:
+                placeholders[11].text_frame.text = str(params["footer_text"])
+            else:
+                box = slide.shapes.add_textbox(Pt(40), prs.slide_height - Pt(30), prs.slide_width - Pt(280), Pt(20))
+                box.text_frame.text = str(params["footer_text"])
+            changed += 1
+        if params.get("show_date"):
+            text = str(params.get("date_text") or datetime.now().strftime("%Y-%m-%d"))
+            if 10 in placeholders:
+                placeholders[10].text_frame.text = text
+            else:
+                box = slide.shapes.add_textbox(Pt(40), prs.slide_height - Pt(50), Pt(200), Pt(18))
+                box.text_frame.text = text
+            changed += 1
+        if params.get("show_slide_number"):
+            if 12 in placeholders:
+                _ppt_add_slide_number(placeholders[12], index)
+            else:
+                box = slide.shapes.add_textbox(prs.slide_width - Pt(80), prs.slide_height - Pt(30), Pt(60), Pt(20))
+                _ppt_add_slide_number(box, index)
+            changed += 1
+    prs.save(path)
+    return {"slides": len(targets), "changed": changed}
+
+
+def ppt_search_and_add_image(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    import json
+    import tempfile
+    import urllib.parse
+    import urllib.request
+
+    query = str(params.get("query", "")).strip()
+    if not query:
+        raise ValueError("query is required")
+    key = os.environ.get("UNSPLASH_ACCESS_KEY", "").strip()
+    if not key:
+        raise ValueError("UNSPLASH_ACCESS_KEY is not set")
+    qs = urllib.parse.urlencode({
+        "query": query,
+        "per_page": 1,
+        "orientation": str(params.get("orientation", "landscape")),
+    })
+    request = urllib.request.Request(f"https://api.unsplash.com/search/photos?{qs}", headers={"Authorization": f"Client-ID {key}"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        data = json.loads(response.read().decode("utf-8"))
+    results = data.get("results") or []
+    if not results:
+        raise ValueError(f"no Unsplash photo for: {query}")
+    photo = results[0]
+    image_url = (photo.get("urls") or {}).get("regular") or (photo.get("urls") or {}).get("small")
+    if not image_url:
+        raise ValueError("Unsplash result has no image URL")
+    handle = tempfile.NamedTemporaryFile(suffix=".jpg", delete=False)
+    temp_path = handle.name
+    handle.close()
+    try:
+        urllib.request.urlretrieve(image_url, temp_path)
+        result = ppt_add_image(path, {
+            **params,
+            "image_path": temp_path,
+        })
+        result["query"] = query
+        result["credit"] = (photo.get("user") or {}).get("name")
+        return result
+    finally:
+        try:
+            os.remove(temp_path)
+        except OSError:
+            pass
 
 
 def ppt_format_chart(path: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -1096,6 +1456,114 @@ def ppt_format_chart(path: str, params: dict[str, Any]) -> dict[str, Any]:
         chart.font.color.rgb = _rgb(params["text_color"])
     prs.save(path)
     return {"shape_id": shape.shape_id, "series": len(chart.series)}
+
+
+def ppt_set_slide_layout(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+
+    prs = _ppt_load(path)
+    slide = _ppt_slide(prs, params.get("slide_index", 1))
+    layouts = list(prs.slide_layouts)
+    wanted = params.get("layout_name", params.get("layout"))
+    layout = None
+    if isinstance(wanted, int):
+        layout = layouts[wanted] if 0 <= wanted < len(layouts) else None
+    elif wanted is not None:
+        text = str(wanted).lower()
+        layout = next((item for item in layouts if item.name.lower() == text), None)
+    if layout is None:
+        raise ValueError(f"layout not found: {wanted}")
+    old_rid = next((r_id for r_id, rel in slide.part.rels.items() if rel.reltype == RT.SLIDE_LAYOUT), None)
+    if old_rid:
+        slide.part.drop_rel(old_rid)
+    slide.part.relate_to(layout.part, RT.SLIDE_LAYOUT)
+    prs.save(path)
+    return {"slide": _ppt_index(prs, slide), "layout": layout.name}
+
+
+def _http_json(method: str, url: str, payload: Any = None, timeout: float = 180) -> Any:
+    import urllib.error
+    import urllib.request
+
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    request = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")
+        raise RuntimeError(f"HTTP {exc.code}: {body[:500]}") from exc
+    return json.loads(raw) if raw else {}
+
+
+def _collab_backend(params: dict[str, Any]) -> str:
+    return str(params.get("backend") or os.environ.get("OPCODE_WEBUI_BACKEND") or "http://127.0.0.1:5001").rstrip("/")
+
+
+def _collab_edit_and_save(path: str, params: dict[str, Any], edit_bytes) -> dict[str, Any]:
+    import base64
+
+    base = _collab_backend(params)
+    client_id = int(params.get("clientId") or (int.from_bytes(os.urandom(4), "big") & 0x7FFFFFFF)) or 1
+    session = _http_json("POST", f"{base}/api/collab/session", {"path": path, "clientId": client_id})
+    room_id = session.get("roomId")
+    if not room_id:
+        raise RuntimeError(f"collab session failed: {session}")
+    data = edit_bytes(path)
+    payload = {
+        "roomId": room_id,
+        "clientId": client_id,
+        "bytesB64": base64.b64encode(data).decode("ascii"),
+        "baseHash": session.get("lastHash"),
+        "epoch": session.get("epoch"),
+    }
+    payload = {k: v for k, v in payload.items() if v is not None}
+    saved = _http_json("POST", f"{base}/api/collab/save", payload)
+    return {"roomId": room_id, "role": session.get("role"), "save": saved}
+
+
+def _docx_bytes_replace(path: str, old: str, new: str, match_case: bool) -> bytes:
+    import io
+
+    doc = _docx_load(path)
+    for paragraph in doc.paragraphs:
+        _replace_in_paragraph(paragraph, old, new, match_case)
+    for table in doc.tables:
+        for row in table.rows:
+            for cell in row.cells:
+                for paragraph in cell.paragraphs:
+                    _replace_in_paragraph(paragraph, old, new, match_case)
+    buffer = io.BytesIO()
+    doc.save(buffer)
+    return buffer.getvalue()
+
+
+def collab_doc_replace(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    old = str(params.get("old_text", params.get("old", "")))
+    new = str(params.get("new_text", params.get("new", "")))
+    if not old:
+        raise ValueError("old_text is required")
+    match_case = bool(params.get("match_case", False))
+    return _collab_edit_and_save(path, params, lambda p: _docx_bytes_replace(p, old, new, match_case))
+
+
+def _xlsx_bytes_set_cell(path: str, sheet_name: Any, cell_ref: str, value: Any) -> bytes:
+    import io
+
+    workbook = _xl_load(path)
+    sheet = _xl_sheet(workbook, sheet_name)
+    sheet[cell_ref] = _cell_value(value)
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def collab_xlsx_set_cell(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    return _collab_edit_and_save(
+        path,
+        params,
+        lambda p: _xlsx_bytes_set_cell(p, params.get("sheet"), str(params.get("cell_ref", "A1")), params.get("value")),
+    )
 
 
 def _docx_load(path: str):
@@ -1744,6 +2212,164 @@ def doc_set_paragraph_format(path: str, params: dict[str, Any]) -> dict[str, Any
     return {"paragraph_index": params.get("paragraph_index", 1)}
 
 
+def doc_add_footnote(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
+    from docx.opc.packuri import PackURI
+    from docx.opc.part import XmlPart
+    from docx.oxml import OxmlElement, parse_xml
+    from docx.oxml.ns import qn
+
+    doc = _docx_load(path)
+    paragraph = _docx_paragraph(doc, params.get("paragraph_index", 1))
+    text = str(params.get("text", ""))
+    package = doc.part.package
+    notes_part = None
+    for part in package.iter_parts():
+        if str(part.partname) == "/word/footnotes.xml":
+            notes_part = part
+            break
+    if notes_part is None:
+        root = OxmlElement("w:footnotes")
+        for fid, kind in ((-1, "separator"), (0, "continuationSeparator")):
+            note = OxmlElement("w:footnote")
+            note.set(qn("w:id"), str(fid))
+            note.set(qn("w:type"), kind)
+            para = OxmlElement("w:p")
+            run = OxmlElement("w:r")
+            run.append(OxmlElement(f"w:{kind}"))
+            para.append(run)
+            note.append(para)
+            root.append(note)
+        notes_part = XmlPart(
+            PackURI("/word/footnotes.xml"),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
+            root,
+            package,
+        )
+        doc.part.relate_to(notes_part, RT.FOOTNOTES)
+        root_el = root
+        blob_holder = None
+    elif hasattr(notes_part, "element"):
+        root_el = notes_part.element
+        blob_holder = None
+    else:
+        root_el = parse_xml(notes_part.blob)
+        blob_holder = notes_part
+    ids = []
+    for note in root_el.findall(qn("w:footnote")):
+        try:
+            ids.append(int(note.get(qn("w:id"))))
+        except (TypeError, ValueError):
+            pass
+    next_id = max(ids + [0]) + 1
+    note = OxmlElement("w:footnote")
+    note.set(qn("w:id"), str(next_id))
+    para = OxmlElement("w:p")
+    mark_run = OxmlElement("w:r")
+    mark_rpr = OxmlElement("w:rPr")
+    sup = OxmlElement("w:vertAlign")
+    sup.set(qn("w:val"), "superscript")
+    mark_rpr.append(sup)
+    mark_run.append(mark_rpr)
+    mark_run.append(OxmlElement("w:footnoteRef"))
+    para.append(mark_run)
+    text_run = OxmlElement("w:r")
+    text_el = OxmlElement("w:t")
+    text_el.set(qn("xml:space"), "preserve")
+    text_el.text = text
+    text_run.append(text_el)
+    para.append(text_run)
+    note.append(para)
+    root_el.append(note)
+    if blob_holder is not None:
+        blob_holder._blob = root_el.xml.encode("utf-8")
+    run = paragraph.add_run()
+    element = run._r
+    rpr = OxmlElement("w:rPr")
+    sup = OxmlElement("w:vertAlign")
+    sup.set(qn("w:val"), "superscript")
+    rpr.append(sup)
+    element.append(rpr)
+    ref = OxmlElement("w:footnoteReference")
+    ref.set(qn("w:id"), str(next_id))
+    element.append(ref)
+    doc.save(path)
+    return {"footnote_id": next_id}
+
+
+def doc_set_heading_numbering(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    doc = _docx_load(path)
+    levels = max(1, min(9, _int_param(params, "levels", 3)))
+    numbering = doc.part.numbering_part.element
+    abstract_ids = [int(el.get(qn("w:abstractNumId"))) for el in numbering.findall(qn("w:abstractNum"))]
+    num_ids = [int(el.get(qn("w:numId"))) for el in numbering.findall(qn("w:num"))]
+    abstract_id = max(abstract_ids + [-1]) + 1
+    num_id = max(num_ids + [0]) + 1
+    abstract = OxmlElement("w:abstractNum")
+    abstract.set(qn("w:abstractNumId"), str(abstract_id))
+    multi = OxmlElement("w:multiLevelType")
+    multi.set(qn("w:val"), "multilevel")
+    abstract.append(multi)
+    for i in range(levels):
+        level = OxmlElement("w:lvl")
+        level.set(qn("w:ilvl"), str(i))
+        start = OxmlElement("w:start")
+        start.set(qn("w:val"), "1")
+        level.append(start)
+        fmt = OxmlElement("w:numFmt")
+        fmt.set(qn("w:val"), "decimal")
+        level.append(fmt)
+        text = OxmlElement("w:lvlText")
+        text.set(qn("w:val"), ".".join(f"%{j + 1}" for j in range(i + 1)) + ".")
+        level.append(text)
+        justification = OxmlElement("w:lvlJc")
+        justification.set(qn("w:val"), "left")
+        level.append(justification)
+        ppr = OxmlElement("w:pPr")
+        indent = OxmlElement("w:ind")
+        indent.set(qn("w:left"), str(720 * (i + 1)))
+        indent.set(qn("w:hanging"), "360")
+        ppr.append(indent)
+        level.append(ppr)
+        abstract.append(level)
+    first_num = numbering.find(qn("w:num"))
+    if first_num is not None:
+        first_num.addprevious(abstract)
+    else:
+        numbering.append(abstract)
+    num = OxmlElement("w:num")
+    num.set(qn("w:numId"), str(num_id))
+    abstract_ref = OxmlElement("w:abstractNumId")
+    abstract_ref.set(qn("w:val"), str(abstract_id))
+    num.append(abstract_ref)
+    numbering.append(num)
+    applied = []
+    for i in range(levels):
+        try:
+            style = doc.styles[f"Heading {i + 1}"]
+        except KeyError:
+            continue
+        ppr = style.element.get_or_add_pPr()
+        num_pr = ppr.find(qn("w:numPr"))
+        if num_pr is None:
+            num_pr = OxmlElement("w:numPr")
+            ppr.append(num_pr)
+        for child in list(num_pr):
+            num_pr.remove(child)
+        ilvl = OxmlElement("w:ilvl")
+        ilvl.set(qn("w:val"), str(i))
+        nid = OxmlElement("w:numId")
+        nid.set(qn("w:val"), str(num_id))
+        num_pr.append(ilvl)
+        num_pr.append(nid)
+        applied.append(f"Heading {i + 1}")
+    doc.save(path)
+    return {"abstractNumId": abstract_id, "numId": num_id, "levels": levels, "styles": applied}
+
+
 def _xl_load(path: str, data_only: bool = False):
     _require_file(path)
     from openpyxl import load_workbook
@@ -2331,6 +2957,388 @@ def xl_format_chart(path: str, params: dict[str, Any]) -> dict[str, Any]:
     return {"sheet": sheet.title, "chart": index + 1}
 
 
+def xl_export_range_image(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    from PIL import Image, ImageDraw, ImageFont
+    from openpyxl.utils.cell import range_boundaries
+
+    workbook = _xl_load(path)
+    sheet = _xl_sheet(workbook, params.get("sheet"))
+    range_ref = str(params.get("range_ref", sheet.dimensions))
+    min_col, min_row, max_col, max_row = range_boundaries(range_ref)
+    rows = max_row - min_row + 1
+    cols = max_col - min_col + 1
+    widths = [60] * cols
+    for r in range(min_row, max_row + 1):
+        for i, c in enumerate(range(min_col, max_col + 1)):
+            value = sheet.cell(row=r, column=c).value
+            text = "" if value is None else str(value)
+            widths[i] = min(360, max(widths[i], 8 * max(1, len(text)) + 16))
+    row_h = 24
+    image = Image.new("RGB", (sum(widths), rows * row_h), "white")
+    draw = ImageDraw.Draw(image)
+    try:
+        font = ImageFont.truetype("C:/Windows/Fonts/malgun.ttf", 12)
+    except Exception:
+        font = ImageFont.load_default()
+    y = 0
+    for r in range(min_row, max_row + 1):
+        x = 0
+        for i, c in enumerate(range(min_col, max_col + 1)):
+            cell = sheet.cell(row=r, column=c)
+            fill = "white"
+            try:
+                if cell.fill and cell.fill.fill_type == "solid" and isinstance(cell.fill.fgColor.rgb, str):
+                    fill = "#" + cell.fill.fgColor.rgb[-6:]
+            except Exception:
+                pass
+            draw.rectangle([x, y, x + widths[i], y + row_h], fill=fill, outline="#999999")
+            color = "black"
+            try:
+                if cell.font and cell.font.color and isinstance(cell.font.color.rgb, str):
+                    color = "#" + cell.font.color.rgb[-6:]
+            except Exception:
+                pass
+            text = "" if cell.value is None else str(cell.value)
+            draw.text((x + 4, y + 5), text, fill=color, font=font)
+            x += widths[i]
+        y += row_h
+    output = str(params.get("output_path") or (os.path.splitext(path)[0] + "_range.png"))
+    image.save(output)
+    return {"path": output, "width": image.width, "height": image.height}
+
+
+def _zip_rewrite(path: str, edits: dict[str, Any] | None = None, additions: dict[str, bytes] | None = None) -> None:
+    import zipfile
+
+    edits = edits or {}
+    additions = additions or {}
+    tmp = path + ".tmp-office-zip"
+    with zipfile.ZipFile(path, "r") as source, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as target:
+        for item in source.infolist():
+            data = source.read(item.filename)
+            if item.filename in edits:
+                data = edits[item.filename](data)
+            target.writestr(item, data)
+        for name, data in additions.items():
+            target.writestr(name, data)
+    os.replace(tmp, path)
+
+
+def _xml_escape(value: Any) -> str:
+    from xml.sax.saxutils import escape
+
+    return escape("" if value is None else str(value))
+
+
+def _xml_attr(value: Any) -> str:
+    from xml.sax.saxutils import quoteattr
+
+    return quoteattr("" if value is None else str(value))
+
+
+def _worksheet_part_for_sheet(workbook_xml: str, workbook_rels: str, sheet_name: str) -> str:
+    from xml.etree import ElementTree
+
+    main_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    pkg_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+    wb_root = ElementTree.fromstring(workbook_xml)
+    wanted_rid = None
+    for sheet in wb_root.findall(f".//{{{main_ns}}}sheets/{{{main_ns}}}sheet"):
+        if sheet.get("name") == sheet_name:
+            wanted_rid = sheet.get(f"{{{rel_ns}}}id")
+            break
+    if not wanted_rid:
+        raise ValueError(f"sheet not found in workbook.xml: {sheet_name}")
+    rels_root = ElementTree.fromstring(workbook_rels)
+    for rel in rels_root.findall(f"{{{pkg_ns}}}Relationship"):
+        if rel.get("Id") == wanted_rid:
+            target = (rel.get("Target") or "").lstrip("/").replace("\\", "/")
+            return target if target.startswith("xl/") else "xl/" + target
+    raise ValueError(f"worksheet relationship not found: {wanted_rid}")
+
+
+def _next_rel_id(xml: str) -> str:
+    import re
+
+    used = {int(m) for m in re.findall(r'Id="rId(\d+)"', xml)}
+    n = 1
+    while n in used:
+        n += 1
+    return f"rId{n}"
+
+
+def _pivot_shared(values: list[Any]) -> tuple[list[Any], str]:
+    present = [v for v in values if v is not None and v != ""]
+    if not present:
+        return [], "<sharedItems/>"
+    if all(isinstance(v, str) for v in present):
+        unique: list[str] = []
+        for v in present:
+            if v not in unique:
+                unique.append(v)
+        body = "".join(f"<s v={_xml_attr(v)}/>" for v in unique)
+        return unique, f'<sharedItems count="{len(unique)}">{body}</sharedItems>'
+    if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in present):
+        nums = [float(v) for v in present]
+        is_int = all(float(n).is_integer() for n in nums)
+        attrs = 'containsSemiMixedTypes="0" containsString="0" containsNumber="1"'
+        if is_int:
+            attrs += ' containsInteger="1"'
+        return [], f'<sharedItems {attrs} minValue={_xml_attr(min(nums))} maxValue={_xml_attr(max(nums))}/>'
+    unique = []
+    for v in present:
+        s = str(v)
+        if s not in unique:
+            unique.append(s)
+    body = "".join(f"<s v={_xml_attr(v)}/>" for v in unique)
+    return unique, f'<sharedItems count="{len(unique)}">{body}</sharedItems>'
+
+
+def _pivot_record_cell(value: Any, shared: list[Any]) -> str:
+    if value is None or value == "":
+        return "<m/>"
+    if shared and value in shared:
+        return f'<x v="{shared.index(value)}"/>'
+    if isinstance(value, bool):
+        return f'<b v="{1 if value else 0}"/>'
+    if isinstance(value, (int, float)):
+        return f"<n v={_xml_attr(value)}/>"
+    return f"<s v={_xml_attr(value)}/>"
+
+
+def xl_add_pivot_table(path: str, params: dict[str, Any]) -> dict[str, Any]:
+    from openpyxl.utils import get_column_letter
+    from openpyxl.utils.cell import coordinate_from_string, range_boundaries
+    import zipfile
+
+    workbook = _xl_load(path)
+    sheet = _xl_sheet(workbook, params.get("sheet"))
+    range_ref = str(params.get("source_range") or sheet.dimensions)
+    min_col, min_row, max_col, max_row = range_boundaries(range_ref)
+    grid = list(sheet.iter_rows(min_row=min_row, max_row=max_row, min_col=min_col, max_col=max_col, values_only=True))
+    if not grid:
+        raise ValueError("source range is empty")
+    headers = [str(v) if v is not None and str(v) != "" else f"Column{i + 1}" for i, v in enumerate(grid[0])]
+    data = [list(row) for row in grid[1:] if any(v is not None and v != "" for v in row)]
+    if not data:
+        raise ValueError("source range has no data rows")
+    field_index = {name: i for i, name in enumerate(headers)}
+
+    def field_pos(name: Any) -> int:
+        text = str(name)
+        if text not in field_index:
+            raise ValueError(f"unknown pivot field: {text}")
+        return field_index[text]
+
+    row_fields = [field_pos(v) for v in (params.get("rows") or [])]
+    col_fields = [field_pos(v) for v in (params.get("columns") or [])]
+    for row in data:
+        for i in set(row_fields + col_fields):
+            row[i] = None if row[i] is None or row[i] == "" else str(row[i])
+    value_specs = []
+    for item in params.get("values") or []:
+        if isinstance(item, dict):
+            value_specs.append((field_pos(item.get("field")), str(item.get("function", "sum")).lower(), str(item.get("caption") or f"Sum of {item.get('field')}")))
+        else:
+            value_specs.append((field_pos(item), "sum", f"Sum of {item}"))
+    if not value_specs:
+        raise ValueError("values is required")
+    if len(row_fields) > 1 or len(col_fields) > 1:
+        raise ValueError("pivot currently supports at most 1 row field and 1 column field")
+
+    columns: list[list[Any]] = [[row[i] for row in data] for i in range(len(headers))]
+    shared_by_field = []
+    shared_xml = []
+    for values in columns:
+        shared, xml = _pivot_shared(values)
+        shared_by_field.append(shared)
+        shared_xml.append(xml)
+    records = []
+    for row in data:
+        cells = "".join(_pivot_record_cell(row[i], shared_by_field[i]) for i in range(len(headers)))
+        records.append(f"<r>{cells}</r>")
+
+    dest_sheet_name = str(params.get("dest_sheet") or sheet.title)
+    dest_col_letter, dest_row = coordinate_from_string(str(params.get("dest_cell", "A1")))
+    dest_col = _column_index(dest_col_letter)
+    row_unique = []
+    if row_fields:
+        for row in data:
+            v = row[row_fields[0]]
+            if v not in row_unique:
+                row_unique.append(v)
+    col_unique = []
+    if col_fields:
+        for row in data:
+            v = row[col_fields[0]]
+            if v not in col_unique:
+                col_unique.append(v)
+    width = 1 + (len(col_unique) if col_fields else 0) + len(value_specs)
+    height = 1 + (len(row_unique) + 1 if row_fields else 1) + (1 if col_fields else 0)
+    end_col = get_column_letter(dest_col + width - 1)
+    end_row = dest_row + height - 1
+    location_ref = f"{dest_col_letter}{dest_row}:{end_col}{end_row}"
+
+    with zipfile.ZipFile(path, "r") as archive:
+        names = archive.namelist()
+        workbook_xml = archive.read("xl/workbook.xml").decode("utf-8")
+        workbook_rels = archive.read("xl/_rels/workbook.xml.rels").decode("utf-8")
+        worksheet_part = _worksheet_part_for_sheet(workbook_xml, workbook_rels, dest_sheet_name)
+        sheet_rels_part = worksheet_part.replace("worksheets/", "worksheets/_rels/") + ".rels"
+        existing = set(names)
+        used_numbers = [int(m) for n in names for m in __import__("re").findall(r"pivot(?:CacheDefinition|CacheRecords|Table)(\d+)\.xml", n)]
+        number = max(used_numbers + [0]) + 1
+        cache_id = max([int(m) for m in __import__("re").findall(r'cacheId="(\d+)"', workbook_xml)] + [0]) + 1
+
+    cache_part = f"xl/pivotCache/pivotCacheDefinition{number}.xml"
+    records_part = f"xl/pivotCache/pivotCacheRecords{number}.xml"
+    table_part = f"xl/pivotTables/pivotTable{number}.xml"
+    cache_rels_part = f"xl/pivotCache/_rels/pivotCacheDefinition{number}.xml.rels"
+    table_rels_part = f"xl/pivotTables/_rels/pivotTable{number}.xml.rels"
+    workbook_rel_id = _next_rel_id(workbook_rels)
+    sheet_rels_xml = ""
+    if sheet_rels_part in existing:
+        with zipfile.ZipFile(path, "r") as archive:
+            sheet_rels_xml = archive.read(sheet_rels_part).decode("utf-8")
+    else:
+        sheet_rels_xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>'
+    table_rel_id = _next_rel_id(sheet_rels_xml)
+
+    cache_fields = []
+    for i, name in enumerate(headers):
+        cache_fields.append(f"<cacheField name={_xml_attr(name)} numFmtId=\"0\">{shared_xml[i]}</cacheField>")
+    cache_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        '<pivotCacheDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+        f'r:id="rId1" refreshOnLoad="1" createdVersion="3" refreshedVersion="6" minRefreshableVersion="3" recordCount="{len(data)}">'
+        f'<cacheSource type="worksheet"><worksheetSource ref={_xml_attr(range_ref)} sheet={_xml_attr(sheet.title)}/></cacheSource>'
+        f'<cacheFields count="{len(headers)}">{"".join(cache_fields)}</cacheFields>'
+        "</pivotCacheDefinition>"
+    )
+    records_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        '<pivotCacheRecords xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        f'count="{len(records)}">{"".join(records)}</pivotCacheRecords>'
+    )
+    pivot_fields = []
+    for i in range(len(headers)):
+        attrs = ['showAll="0"']
+        if i in row_fields:
+            attrs.insert(0, 'axis="axisRow"')
+        if i in col_fields:
+            attrs.insert(0, 'axis="axisCol"')
+        if any(spec[0] == i for spec in value_specs):
+            attrs.insert(0, 'dataField="1"')
+        items = ""
+        if i in row_fields or i in col_fields:
+            shared = shared_by_field[i]
+            if shared:
+                item_xml = "".join(f'<item x="{n}"/>' for n in range(len(shared)))
+                items = f'<items count="{len(shared) + 1}">{item_xml}<item t="default"/></items>'
+        pivot_fields.append(f"<pivotField {' '.join(attrs)}>{items}</pivotField>")
+    row_fields_xml = ""
+    row_items_xml = ""
+    if row_fields:
+        row_fields_xml = f'<rowFields count="1"><field x="{row_fields[0]}"/></rowFields>'
+        shared = shared_by_field[row_fields[0]]
+        items = "".join(f'<i><x v="{n}"/></i>' for n in range(len(row_unique)))
+        row_items_xml = f'<rowItems count="{len(row_unique) + 1}">{items}<i t="grand"><x/></i></rowItems>'
+    else:
+        row_items_xml = '<rowItems count="1"><i/></rowItems>'
+    if col_fields:
+        col_fields_xml = f'<colFields count="1"><field x="{col_fields[0]}"/></colFields>'
+        col_items = "".join(f'<i><x v="{n}"/></i>' for n in range(len(col_unique)))
+        col_items_xml = f'<colItems count="{len(col_unique)}">{col_items}</colItems>'
+    else:
+        col_fields_xml = ""
+        col_items_xml = '<colItems count="1"><i/></colItems>'
+    functions = {"sum": "sum", "count": "count", "average": "average", "max": "max", "min": "min", "product": "product", "count_numbers": "countNums", "std_dev": "stdDev"}
+    data_fields = []
+    for fld, fn, caption in value_specs:
+        subtotal = functions.get(fn, "sum")
+        attr = "" if subtotal == "sum" else f' subtotal="{subtotal}"'
+        data_fields.append(f'<dataField name={_xml_attr(caption)} fld="{fld}" baseField="0" baseItem="0"{attr}/>')
+    table_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        '<pivotTableDefinition xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        f'name={_xml_attr(params.get("table_name", f"PivotTable{number}"))} cacheId="{cache_id}" '
+        'applyNumberFormats="0" applyBorderFormats="0" applyFontFormats="0" applyPatternFormats="0" '
+        'applyAlignmentFormats="0" applyWidthHeightFormats="1" dataCaption="Values" updatedVersion="6" '
+        'minRefreshableVersion="3" showCalcMbrs="0" useAutoFormatting="1" itemPrintTitles="1" createdVersion="3" '
+        f'indent="0" outline="1" outlineData="1" multipleFieldFilters="0">'
+        f'<location ref={_xml_attr(location_ref)} firstHeaderRow="1" firstDataRow="1" firstDataCol="1"/>'
+        f'<pivotFields count="{len(headers)}">{"".join(pivot_fields)}</pivotFields>'
+        f"{row_fields_xml}{row_items_xml}{col_fields_xml}{col_items_xml}"
+        f'<dataFields count="{len(data_fields)}">{"".join(data_fields)}</dataFields>'
+        '<pivotTableStyleInfo name="PivotStyleLight16" showRowHeaders="1" showColHeaders="1" showRowStripes="0" showColStripes="0" showLastColumn="1"/>'
+        "</pivotTableDefinition>"
+    )
+    cache_rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheRecords" Target="pivotCacheRecords1.xml"/>'
+        "</Relationships>"
+    ).replace("pivotCacheRecords1.xml", f"pivotCacheRecords{number}.xml")
+    table_rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition" '
+        f'Target="../pivotCache/pivotCacheDefinition{number}.xml"/>'
+        "</Relationships>"
+    )
+
+    def add_content_type(data: bytes) -> bytes:
+        text = data.decode("utf-8")
+        inserts = (
+            f'<Override PartName="/{cache_part}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml"/>'
+            f'<Override PartName="/{records_part}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml"/>'
+            f'<Override PartName="/{table_part}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml"/>'
+        )
+        return text.replace("</Types>", inserts + "</Types>").encode("utf-8")
+
+    def add_workbook_cache(data: bytes) -> bytes:
+        text = data.decode("utf-8")
+        cache = (
+            f'<pivotCache xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+            f'cacheId="{cache_id}" r:id="{workbook_rel_id}"/>'
+        )
+        if "<pivotCaches>" in text:
+            return text.replace("</pivotCaches>", cache + "</pivotCaches>").encode("utf-8")
+        return text.replace("</workbook>", f"<pivotCaches>{cache}</pivotCaches></workbook>").encode("utf-8")
+
+    def add_workbook_rel(data: bytes) -> bytes:
+        text = data.decode("utf-8")
+        rel = f'<Relationship Id="{workbook_rel_id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition" Target="pivotCache/pivotCacheDefinition{number}.xml"/>'
+        return text.replace("</Relationships>", rel + "</Relationships>").encode("utf-8")
+
+    def add_sheet_rel(data: bytes) -> bytes:
+        text = data.decode("utf-8")
+        rel = f'<Relationship Id="{table_rel_id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotTable" Target="../pivotTables/pivotTable{number}.xml"/>'
+        return text.replace("</Relationships>", rel + "</Relationships>").encode("utf-8")
+
+    edits = {
+        "[Content_Types].xml": add_content_type,
+        "xl/workbook.xml": add_workbook_cache,
+        "xl/_rels/workbook.xml.rels": add_workbook_rel,
+    }
+    if sheet_rels_part in existing:
+        edits[sheet_rels_part] = add_sheet_rel
+    additions = {
+        cache_part: cache_xml.encode("utf-8"),
+        records_part: records_xml.encode("utf-8"),
+        table_part: table_xml.encode("utf-8"),
+        cache_rels_part: cache_rels_xml.encode("utf-8"),
+        table_rels_part: table_rels_xml.encode("utf-8"),
+        sheet_rels_part: add_sheet_rel(sheet_rels_xml.encode("utf-8")) if sheet_rels_part not in existing else None,
+    }
+    additions = {k: v for k, v in additions.items() if v is not None}
+    _zip_rewrite(path, edits, additions)
+    warning = "Excel refreshes the pivot on open (refreshOnLoad=1); at most 1 row and 1 column field are supported."
+    return {"cacheId": cache_id, "pivotTable": table_part, "location": location_ref, "warning": warning}
+
+
 def _embedded_members(path: str) -> list[str]:
     import zipfile
 
@@ -2422,7 +3430,18 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     "ppt_list_animations": {"description": "List transition and animation effects of a slide.", "readOnly": True},
     "ppt_add_media": {"description": "Embed a video/audio file with optional poster.", "readOnly": False},
     "ppt_apply_theme": {"description": "Apply a theme1.xml from a .thmx/.potx.", "readOnly": False},
+    "ppt_export_slide": {"description": "Render one slide to PNG (via PDF conversion).", "readOnly": False},
     "ppt_format_chart": {"description": "Set chart title, legend, labels, gridlines, axis bounds, series colors.", "readOnly": False},
+    "ppt_duplicate_slide": {"description": "Duplicate a slide (shapes, images and relationships).", "readOnly": False},
+    "ppt_group_shapes": {"description": "Group 2+ shapes into one group shape.", "readOnly": False},
+    "ppt_ungroup_shapes": {"description": "Break a group into its child shapes (transform applied).", "readOnly": False},
+    "ppt_set_headers_footers": {"description": "Set footer/date/slide-number on slides.", "readOnly": False},
+    "ppt_search_and_add_image": {"description": "Search Unsplash and insert the first photo.", "readOnly": False},
+    "ppt_add_section": {"description": "Create a PowerPoint section from slide indexes.", "readOnly": False},
+    "ppt_delete_section": {"description": "Delete a PowerPoint section by index.", "readOnly": False},
+    "ppt_set_slide_layout": {"description": "Change a slide's layout relationship (experimental).", "readOnly": False},
+    "collab_doc_replace": {"description": "Replace text in a .docx through the collab room (session+save).", "readOnly": False},
+    "collab_xlsx_set_cell": {"description": "Set one cell in an .xlsx through the collab room (session+save).", "readOnly": False},
     "doc_get_document_info": {"description": "Word paragraph/table/section counts and core properties.", "readOnly": True},
     "doc_get_full_text": {"description": "Return all paragraph text of a .docx.", "readOnly": True},
     "doc_get_outline": {"description": "Heading outline with paragraph indexes.", "readOnly": True},
@@ -2452,10 +3471,12 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     "doc_insert_table_of_contents": {"description": "Insert a TOC field.", "readOnly": False},
     "doc_insert_table_of_figures": {"description": "Insert a table-of-figures field.", "readOnly": False},
     "doc_add_caption": {"description": "Insert a caption with a SEQ field.", "readOnly": False},
+    "doc_add_footnote": {"description": "Add a footnote at the end of a paragraph.", "readOnly": False},
     "doc_insert_section_break": {"description": "Insert a section break (next_page/continuous/even/odd).", "readOnly": False},
     "doc_set_columns": {"description": "Set newspaper columns for a section.", "readOnly": False},
     "doc_set_page_setup": {"description": "Orientation, gutter and mirrored margins.", "readOnly": False},
     "doc_set_paragraph_format": {"description": "Line spacing, space before/after, indents, keep-with-next, alignment.", "readOnly": False},
+    "doc_set_heading_numbering": {"description": "Apply 1., 1.1, 1.1.1 numbering to Heading styles.", "readOnly": False},
     "xl_get_workbook_info": {"description": "Sheet names, dimensions and active sheet.", "readOnly": True},
     "xl_get_used_range": {"description": "Used range values per sheet (capped).", "readOnly": True},
     "xl_get_range_values": {"description": "Read a range (e.g. A1:D10) as a 2D array.", "readOnly": True},
@@ -2486,6 +3507,8 @@ OP_SPECS: dict[str, dict[str, Any]] = {
     "xl_add_data_validation": {"description": "Add data validation (list/whole/decimal/...).", "readOnly": False},
     "xl_apply_conditional_formatting": {"description": "Add conditional formatting (cell/expression/text/color scale/data bar).", "readOnly": False},
     "xl_format_chart": {"description": "Set chart title, legend, labels, gridlines, series colors.", "readOnly": False},
+    "xl_export_range_image": {"description": "Render a range to a PNG table image.", "readOnly": False},
+    "xl_add_pivot_table": {"description": "Create a pivot table (pure OOXML; 1 row/1 column field).", "readOnly": False},
     "embedded_list": {"description": "List OLE package objects embedded in an Office file.", "readOnly": True},
     "embedded_extract": {"description": "Extract one embedded OLE object by index.", "readOnly": False},
     "embedded_replace": {"description": "Replace one embedded OLE object by index/part.", "readOnly": False},
@@ -2527,7 +3550,18 @@ HANDLERS: dict[str, Callable[[str, dict[str, Any]], dict[str, Any]]] = {
     "ppt_list_animations": ppt_list_animations,
     "ppt_add_media": ppt_add_media,
     "ppt_apply_theme": ppt_apply_theme,
+    "ppt_export_slide": ppt_export_slide,
     "ppt_format_chart": ppt_format_chart,
+    "ppt_duplicate_slide": ppt_duplicate_slide,
+    "ppt_group_shapes": ppt_group_shapes,
+    "ppt_ungroup_shapes": ppt_ungroup_shapes,
+    "ppt_set_headers_footers": ppt_set_headers_footers,
+    "ppt_search_and_add_image": ppt_search_and_add_image,
+    "ppt_add_section": ppt_add_section,
+    "ppt_delete_section": ppt_delete_section,
+    "ppt_set_slide_layout": ppt_set_slide_layout,
+    "collab_doc_replace": collab_doc_replace,
+    "collab_xlsx_set_cell": collab_xlsx_set_cell,
     "doc_get_document_info": doc_get_document_info,
     "doc_get_full_text": doc_get_full_text,
     "doc_get_outline": doc_get_outline,
@@ -2557,10 +3591,12 @@ HANDLERS: dict[str, Callable[[str, dict[str, Any]], dict[str, Any]]] = {
     "doc_insert_table_of_contents": doc_insert_table_of_contents,
     "doc_insert_table_of_figures": doc_insert_table_of_figures,
     "doc_add_caption": doc_add_caption,
+    "doc_add_footnote": doc_add_footnote,
     "doc_insert_section_break": doc_insert_section_break,
     "doc_set_columns": doc_set_columns,
     "doc_set_page_setup": doc_set_page_setup,
     "doc_set_paragraph_format": doc_set_paragraph_format,
+    "doc_set_heading_numbering": doc_set_heading_numbering,
     "xl_get_workbook_info": xl_get_workbook_info,
     "xl_get_used_range": xl_get_used_range,
     "xl_get_range_values": xl_get_range_values,
@@ -2591,6 +3627,8 @@ HANDLERS: dict[str, Callable[[str, dict[str, Any]], dict[str, Any]]] = {
     "xl_add_data_validation": xl_add_data_validation,
     "xl_apply_conditional_formatting": xl_apply_conditional_formatting,
     "xl_format_chart": xl_format_chart,
+    "xl_export_range_image": xl_export_range_image,
+    "xl_add_pivot_table": xl_add_pivot_table,
     "embedded_list": embedded_list,
     "embedded_extract": embedded_extract,
     "embedded_replace": embedded_replace,

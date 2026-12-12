@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { convertToPdf, extractDocumentText, editDocument, extractAttachment, officeOp, listOfficeOps } from '../services/doc-converter'
 import { lockInfo, markAiBlocked } from '../services/collab-rooms'
+import { OOXML_OP_SPECS, runOoxmlOp } from '../services/ooxml-ops'
 
 const EDIT_OPERATIONS_SCHEMA = z.object({
   path: z.string().min(1),
@@ -57,7 +58,9 @@ export function createPreviewRoutes() {
 
   app.get('/office/ops', async (c) => {
     try {
-      return c.json({ ops: await listOfficeOps() })
+      const ops = await listOfficeOps()
+      const names = new Set(ops.map((op) => op.name))
+      return c.json({ ops: [...OOXML_OP_SPECS.filter((op) => !names.has(op.name)), ...ops] })
     } catch (error: any) {
       return c.json({ error: error.message || 'Failed to list office ops' }, error.statusCode || 500)
     }
@@ -82,6 +85,8 @@ export function createPreviewRoutes() {
           )
         }
       }
+      const ooxmlResult = await runOoxmlOp(parsed.path, parsed.op, parsed.params ?? {})
+      if (ooxmlResult !== undefined) return c.json(ooxmlResult)
       return c.json(await officeOp(parsed.path, parsed.op, parsed.params ?? {}))
     } catch (error: any) {
       return c.json({ error: error.message || 'Office operation failed' }, error.statusCode || 500)
